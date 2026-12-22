@@ -57,7 +57,7 @@ impl Default for Settings {
             delay_min: 3.0,
             delay_max: 7.0,
             max_new_per_cycle: 40,
-            deal: DealSettings { min_savings_eur: 100.0, min_ratio: 1.25, estimate_missing: true },
+            deal: DealSettings::default(),
             market: MarketSettings::default(),
             telegram_enabled: false,
             telegram_token: String::new(),

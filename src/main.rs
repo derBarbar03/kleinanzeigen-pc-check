@@ -9,7 +9,7 @@ use pc_check::model::Extraction;
 use pc_check::monitor::{self, Cmd, Event, Worker};
 use pc_check::net::Fetcher;
 use pc_check::store::{data_dir, AdRecord, Settings, Store};
-use pc_check::valuation::{evaluate, Origin, Valuation};
+use pc_check::valuation::{evaluate, Origin, PartValue, Valuation};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
@@ -17,6 +17,8 @@ use std::sync::Arc;
 const GREEN: Color32 = Color32::from_rgb(46, 160, 87);
 const RED: Color32 = Color32::from_rgb(210, 70, 60);
 const AMBER: Color32 = Color32::from_rgb(214, 158, 46);
+/// Farbe für Schätzungen (mögliche Teile)
+const BLUE: Color32 = Color32::from_rgb(110, 160, 230);
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
@@ -30,6 +32,7 @@ enum Tab {
 enum Filter {
     All,
     Deals,
+    PossibleDeals,
     Priced,
     Complete,
 }
@@ -144,7 +147,8 @@ impl App {
             .filter(|a| match self.filter {
                 Filter::All => true,
                 Filter::Deals => a.valuation.is_deal,
-                Filter::Priced => a.price.is_some() && a.valuation.total > 0.0,
+                Filter::PossibleDeals => a.valuation.is_deal || a.valuation.possible_deal,
+                Filter::Priced => a.price.is_some() && a.valuation.possible > 0.0,
                 Filter::Complete => a.extraction.flags.complete_pc,
             })
             .filter(|a| q.is_empty() || a.title.to_lowercase().contains(&q) || a.description.to_lowercase().contains(&q))
@@ -203,13 +207,15 @@ impl App {
             egui::ComboBox::from_id_salt("filter")
                 .selected_text(match self.filter {
                     Filter::All => "Alle",
-                    Filter::Deals => "Nur Deals",
+                    Filter::Deals => "Nur Deals (Worst Case)",
+                    Filter::PossibleDeals => "Deals und mögliche Deals",
                     Filter::Priced => "Mit Preis und Teilewert",
                     Filter::Complete => "Nur Komplett-PCs",
                 })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.filter, Filter::All, "Alle");
-                    ui.selectable_value(&mut self.filter, Filter::Deals, "Nur Deals");
+                    ui.selectable_value(&mut self.filter, Filter::Deals, "Nur Deals (Worst Case)");
+                    ui.selectable_value(&mut self.filter, Filter::PossibleDeals, "Deals und mögliche Deals");
                     ui.selectable_value(&mut self.filter, Filter::Priced, "Mit Preis und Teilewert");
                     ui.selectable_value(&mut self.filter, Filter::Complete, "Nur Komplett-PCs");
                 });
@@ -232,6 +238,8 @@ impl App {
         let rows: Vec<AdRecord> = self.visible().into_iter().cloned().collect();
         let mut clicked: Option<String> = None;
         let title_w = (ui.available_width() - 470.0).max(260.0);
+        // Text in der Liste nicht markierbar, sonst schluckt die Textauswahl den Klick auf die Zeile
+        ui.style_mut().interaction.selectable_labels = false;
         TableBuilder::new(ui)
             .striped(true)
             .resizable(true)
@@ -239,13 +247,23 @@ impl App {
             .column(Column::initial(title_w).at_least(200.0).clip(true))
             .column(Column::initial(85.0))
             .column(Column::initial(90.0))
+            .column(Column::initial(90.0))
             .column(Column::initial(80.0))
-            .column(Column::initial(55.0))
-            .column(Column::remainder().at_least(110.0).clip(true))
+            .column(Column::remainder().at_least(120.0).clip(true))
             .header(22.0, |mut h| {
-                for t in ["Anzeige", "Preis", "Teilewert", "Differenz", "Faktor", "Status"] {
+                for (t, tip) in [
+                    ("Anzeige", ""),
+                    ("Preis", ""),
+                    ("Worst Case", "Nur genau genannte Teile mit Marktdaten (ohne Netzteil, Gehäuse, HDD)"),
+                    ("Möglich", "Worst Case plus Schätzungen für mögliche Teile"),
+                    ("Differenz", "Worst Case minus Preis"),
+                    ("Status", ""),
+                ] {
                     h.col(|ui| {
-                        ui.strong(t);
+                        let r = ui.strong(t);
+                        if !tip.is_empty() {
+                            r.on_hover_text(tip);
+                        }
                     });
                 }
             })
@@ -257,7 +275,7 @@ impl App {
                     row.col(|ui| {
                         ui.vertical(|ui| {
                             let t = RichText::new(&a.title).strong();
-                            ui.label(if v.is_deal { t.color(GREEN) } else { t });
+                            ui.label(if v.is_deal { t.color(GREEN) } else if v.possible_deal { t.color(BLUE) } else { t });
                             ui.label(RichText::new(format!("{} · {}", a.location, a.posted)).small().weak());
                         });
                     });
@@ -265,25 +283,30 @@ impl App {
                         ui.label(price_text(a));
                     });
                     row.col(|ui| {
-                        let mut s = eur(v.total);
-                        if v.no_data + v.pending > 0 && v.total > 0.0 {
-                            s = format!("≥ {s}");
+                        if v.worst > 0.0 {
+                            let lower = v.parts.iter().any(|p| p.origin == Origin::Listed && p.value.is_none());
+                            ui.label(RichText::new(format!("{}{}", if lower { "≥ " } else { "" }, eur(v.worst))).strong());
+                        } else {
+                            ui.label(RichText::new("keine Daten").weak());
                         }
-                        ui.label(if v.total > 0.0 { RichText::new(s).strong() } else { RichText::new("keine Daten").weak() });
                     });
                     row.col(|ui| {
-                        if let (Some(d), true) = (v.diff, v.total > 0.0) {
+                        if v.possible > v.worst {
+                            ui.label(RichText::new(eur(v.possible)).color(BLUE));
+                        } else if v.possible > 0.0 {
+                            ui.label(RichText::new("–").weak());
+                        }
+                    });
+                    row.col(|ui| {
+                        if let (Some(d), true) = (v.diff, v.worst > 0.0) {
                             ui.label(RichText::new(format!("{:+.0} €", d)).color(if d >= 0.0 { GREEN } else { RED }));
-                        }
-                    });
-                    row.col(|ui| {
-                        if let (Some(r), true) = (v.ratio, v.total > 0.0) {
-                            ui.label(format!("{r:.2}×"));
                         }
                     });
                     row.col(|ui| {
                         if v.is_deal {
                             ui.label(RichText::new("★ Deal").color(GREEN).strong());
+                        } else if v.possible_deal {
+                            ui.label(RichText::new("◇ möglicher Deal").color(BLUE).strong());
                         } else if a.extraction.flags.defect {
                             ui.label(RichText::new("defekt?").color(RED));
                         } else if a.extraction.flags.integrated {
@@ -302,7 +325,9 @@ impl App {
                 });
             });
         if let Some(id) = clicked {
+            // Die Detailansicht wird vor der Liste gezeichnet -> neu zeichnen, damit sie sofort erscheint
             self.selected = Some(id);
+            ui.ctx().request_repaint();
         }
     }
 
@@ -462,7 +487,10 @@ fn settings_grid(s: &mut Settings, ui: &mut egui::Ui) {
                 ui.add(egui::DragValue::new(&mut s.market.max_lookups_per_cycle).range(5..=200));
                 ui.end_row();
                 ui.label("Nicht genannte Teile schätzen");
-                ui.checkbox(&mut s.deal.estimate_missing, "Mainboard/Netzteil/Gehäuse bei Komplett-PCs aus Marktdaten");
+                ui.checkbox(&mut s.deal.estimate_missing, "Mainboard schätzen, wenn es nicht genannt ist (nur im möglichen Wert)");
+                ui.end_row();
+                ui.label("Netzteil, Gehäuse, HDDs");
+                ui.checkbox(&mut s.deal.exclude_psu_case_hdd, "nicht einrechnen");
                 ui.end_row();
 
                 ui.strong("Deal");
@@ -528,66 +556,102 @@ fn price_text(a: &AdRecord) -> String {
 }
 
 fn valuation_view(ui: &mut egui::Ui, v: &Valuation, price: Option<String>) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if let Some(p) = price.or_else(|| v.price.map(eur)) {
             ui.label("Preis");
             ui.label(RichText::new(p).size(20.0).strong());
-            ui.add_space(12.0);
+            ui.add_space(14.0);
         }
-        ui.label("Teilewert");
-        ui.label(RichText::new(eur(v.total)).size(20.0).strong());
+        ui.label("Worst Case").on_hover_text("Nur genau genannte Teile mit Marktdaten");
+        ui.label(RichText::new(eur(v.worst)).size(20.0).strong());
         if let Some(d) = v.diff {
-            ui.label(RichText::new(format!("{:+.0} €", d)).size(16.0).color(if d >= 0.0 { GREEN } else { RED }));
+            ui.label(RichText::new(format!("{:+.0} €", d)).size(15.0).color(if d >= 0.0 { GREEN } else { RED }));
         }
-        if let Some(r) = v.ratio {
-            ui.label(format!("{r:.2}×"));
-        }
-        if v.is_deal {
-            ui.label(RichText::new("★ DEAL").color(GREEN).strong().size(16.0));
+        if v.possible > v.worst {
+            ui.add_space(14.0);
+            ui.label(RichText::new("Möglich").color(BLUE)).on_hover_text("Worst Case plus Schätzungen für mögliche Teile");
+            ui.label(RichText::new(eur(v.possible)).size(20.0).color(BLUE));
+            if let Some(d) = v.diff_possible {
+                ui.label(RichText::new(format!("{:+.0} €", d)).size(15.0).color(BLUE));
+            }
         }
     });
-    if v.total_estimated > 0.0 {
-        ui.label(RichText::new(format!("davon {} genannte Teile, {} geschätzt für nicht genannte Teile", eur(v.total_listed), eur(v.total_estimated))).weak());
+    if v.is_deal {
+        ui.label(RichText::new("★ DEAL – schon im Worst Case").color(GREEN).strong());
+    } else if v.possible_deal {
+        ui.label(RichText::new("◇ Möglicher Deal – nur mit den Schätzungen").color(BLUE).strong());
     }
-    if v.no_data + v.pending > 0 {
-        ui.label(RichText::new(format!("{} Teil(e) ohne Marktdaten{} – der Teilewert ist eine Untergrenze.", v.no_data + v.pending, if v.pending > 0 { ", Abfrage folgt" } else { "" })).color(AMBER));
+    let unpriced = v.parts.iter().filter(|p| p.origin == Origin::Listed && p.value.is_none()).count();
+    if unpriced > 0 {
+        ui.label(RichText::new(format!("{unpriced} genannte(s) Teil(e) ohne Marktdaten{} – der Worst Case ist eine Untergrenze.", if v.pending > 0 { ", Abfrage folgt" } else { "" })).color(AMBER));
     }
     for w in &v.warnings {
         ui.label(RichText::new(format!("⚠ {w}")).color(AMBER));
     }
-    ui.add_space(6.0);
+    let sections = [
+        (Origin::Listed, "Eingerechnet (Worst Case)", None),
+        (Origin::Estimated, "◇ Schätzungen für mögliche Teile – nur im möglichen Wert", Some(BLUE)),
+        (Origin::Excluded, "Nicht eingerechnet", None),
+    ];
     let text_w = (ui.available_width() - 110.0).max(160.0);
-    egui::Grid::new(ui.next_auto_id()).striped(true).num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
-        for p in &v.parts {
-            ui.vertical(|ui| {
-                ui.set_width(text_w);
-                let label = RichText::new(format!("{} · {}", p.category.short(), p.label)).strong();
-                ui.add(egui::Label::new(if p.origin == Origin::Estimated { label.italics() } else { label }).wrap());
-                ui.add(egui::Label::new(RichText::new(&p.source).small()).wrap());
-                if !p.detail.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(&p.detail).small().weak()).wrap());
-                }
-                if let Some(n) = &p.note {
-                    ui.add(egui::Label::new(RichText::new(n).small().color(AMBER)).wrap());
-                }
-                let mut meta = Vec::new();
-                if !p.evidence.is_empty() {
-                    meta.push(format!("erkannt aus „{}“", p.evidence));
-                }
-                if let Some(q) = &p.query {
-                    meta.push(format!("Suche „{q}“"));
-                }
-                if !meta.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(meta.join(" · ")).small().weak()).wrap());
-                }
-            });
-            match p.value {
-                Some(x) => ui.label(RichText::new(eur(x)).strong().size(15.0)),
-                None => ui.label(RichText::new("keine Daten").weak()),
-            };
-            ui.end_row();
+    for (origin, title, color) in sections {
+        let parts: Vec<&PartValue> = v.parts.iter().filter(|p| p.origin == origin).collect();
+        if parts.is_empty() {
+            continue;
         }
-    });
+        ui.add_space(8.0);
+        let t = RichText::new(title).strong();
+        ui.label(match color {
+            Some(c) => t.color(c),
+            None => t,
+        });
+        egui::Grid::new(ui.next_auto_id()).striped(true).num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
+            for p in parts {
+                ui.vertical(|ui| {
+                    ui.set_width(text_w);
+                    let label = RichText::new(format!("{}{} · {}", if origin == Origin::Estimated { "◇ " } else { "" }, p.category.short(), p.label));
+                    let label = match origin {
+                        Origin::Listed => label.strong(),
+                        Origin::Estimated => label.strong().italics().color(BLUE),
+                        Origin::Excluded => label.weak(),
+                    };
+                    ui.add(egui::Label::new(label).wrap());
+                    if origin != Origin::Excluded {
+                        ui.add(egui::Label::new(RichText::new(&p.source).small()).wrap());
+                    }
+                    if !p.detail.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(&p.detail).small().weak()).wrap());
+                    }
+                    if let Some(n) = &p.note {
+                        ui.add(egui::Label::new(RichText::new(n).small().color(if origin == Origin::Estimated { BLUE } else { AMBER })).wrap());
+                    }
+                    if p.ka_url.is_some() || p.ebay_url.is_some() {
+                        ui.horizontal_wrapped(|ui| {
+                            if let Some(q) = &p.query {
+                                ui.label(RichText::new(format!("Suche „{q}“:")).small().weak());
+                            }
+                            if let Some(u) = &p.ka_url {
+                                ui.hyperlink_to(RichText::new("Kleinanzeigen ↗").small(), u).on_hover_text(u);
+                            }
+                            if let Some(u) = &p.ebay_url {
+                                ui.hyperlink_to(RichText::new("eBay verkauft ↗").small(), u).on_hover_text(u);
+                            }
+                        });
+                    }
+                    if !p.evidence.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(format!("erkannt aus „{}“", p.evidence)).small().weak()).wrap());
+                    }
+                });
+                match (origin, p.value) {
+                    (Origin::Excluded, _) => ui.label(RichText::new("–").weak()),
+                    (Origin::Estimated, Some(x)) => ui.label(RichText::new(format!("≈ {}", eur(x))).color(BLUE).size(15.0)),
+                    (_, Some(x)) => ui.label(RichText::new(eur(x)).strong().size(15.0)),
+                    (_, None) => ui.label(RichText::new("keine Daten").weak()),
+                };
+                ui.end_row();
+            }
+        });
+    }
 }
 
 impl eframe::App for App {

@@ -16,7 +16,7 @@ Einstellungen, gesehene Anzeigen und der Preis-Cache liegen in `%APPDATA%\PC-Che
 
 | Reiter | Inhalt |
 |---|---|
-| Anzeigen | Liste mit Preis, Teilewert, Differenz, Faktor und Status. Filter: Deals, Komplett-PCs. Sortierung: Ersparnis, Faktor, Preis |
+| Anzeigen | Liste mit Preis, Worst Case, möglichem Wert, Differenz (Worst Case minus Preis) und Status. Filter: Deals, mögliche Deals, Komplett-PCs |
 | Text prüfen | Beliebigen Anzeigentext einfügen und bewerten, zum Testen der Erkennung |
 | Einstellungen | Ort, Umkreis, Intervall, Preisquellen, Preisbasis, Deal-Schwellen, Telegram |
 | Protokoll | Was die App gerade tut |
@@ -36,16 +36,30 @@ Ausreißern. Unter den Standard-Einstellungen gilt:
 - Bei vorhandenen eBay-Verkaufspreisen haben diese Vorrang, sonst gelten die Kleinanzeigen-Angebote.
 - Zur Auswahl stehen auch: Kleinanzeigen bevorzugen, Mittelwert beider Quellen oder der jeweils niedrigere Wert.
 
-**Fehlende Komponenten** werden trotzdem berechnet:
+Jede Anzeige bekommt **zwei Werte**:
 
-- Teile mit ungenauer Angabe („i5 8. Gen“) werden über ein typisches Modell der Generation bewertet (i5-8500). Die App markiert das.
-- Muss ein Teil in einem Komplett-PC stecken, steht aber nicht in der Anzeige (Mainboard, Netzteil, Gehäuse), setzt die App einen
-  Marktwert an: Mainboard als Durchschnitt aller Boards für den Sockel der CPU, Netzteil mit typischer Leistung für die Grafikkarte,
-  Gehäuse als Durchschnitt einfacher Gehäuse. Diese Werte sind kursiv als „nicht genannt“ gekennzeichnet und abschaltbar.
-- Fehlen RAM oder SSD, steht „Nicht angegeben“ beim Hinweis. Der Teilewert ist dann eine Untergrenze („≥ 450 €“).
+| Wert | Was zählt |
+|---|---|
+| **Worst Case** | Nur Teile, die in der Anzeige genau genannt sind und Marktdaten haben |
+| **Möglich** (blau) | Worst Case plus Schätzungen für mögliche Teile |
 
-**Deal** (Standard): Teilewert mindestens 100 € **und** 25 % über dem Preis. Gesuche, Tauschangebote, mögliche Defekte, Komplettgeräte
-(Apple, All-in-One, Laptop, Mini-PC mit Mobil-CPU) und Sammelanzeigen zählen nie als Deal.
+**Nicht eingerechnet** werden Netzteil, Gehäuse und HDDs. Sie stehen in der Detailansicht unter „Nicht eingerechnet“; für sie fragt
+die App auch keine Preise ab. Das lässt sich in den Einstellungen abschalten.
+
+**Schätzungen für mögliche Teile** sind blau mit ◇ markiert und zählen nur zum möglichen Wert:
+
+- Teile mit ungenauer Angabe („i5 8. Gen“) über ein typisches Modell der Generation (i5-8500)
+- Speicher ohne Typangabe („| 1TB |“), weil es auch eine HDD sein könnte
+- ein nicht genanntes Mainboard in einem Komplett-PC: Durchschnitt aller Boards für den Sockel der CPU
+- Fehlen RAM oder SSD, steht „Nicht angegeben“ beim Hinweis. Fehlt einem genannten Teil der Marktpreis, ist der Worst Case eine
+  Untergrenze („≥ 450 €“).
+
+Unter jedem bewerteten Teil stehen der Suchbegriff und **Direktlinks zur Kleinanzeigen- und zur eBay-Suche**, auch wenn dort nichts
+gefunden wurde. So lässt sich jeder Wert nachprüfen.
+
+**Deal** (Standard): Worst Case mindestens 100 € **und** 25 % über dem Preis. Reicht es nur mit den Schätzungen, zeigt die Liste
+„◇ möglicher Deal“. Gesuche, Tauschangebote, mögliche Defekte, Komplettgeräte (Apple, All-in-One, Laptop, Mini-PC mit Mobil-CPU) und
+Sammelanzeigen zählen nie als Deal.
 
 ## Erkennung ohne KI
 

@@ -5,7 +5,7 @@ use crate::kleinanzeigen::{self, AdSummary};
 use crate::market::MarketService;
 use crate::net::{FetchError, Fetcher};
 use crate::store::{AdRecord, Settings, Store};
-use crate::valuation::{evaluate, Valuation};
+use crate::valuation::{evaluate, Valuation, VALUATION_VERSION};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -149,12 +149,13 @@ impl State {
             self.evaluate_record(&mut rec, false);
             let v = &rec.valuation;
             self.log(format!(
-                "{} | Preis {} | Teilewert {:.0} €{}{}",
+                "{} | Preis {} | Worst Case {:.0} € | möglich {:.0} €{}{}",
                 rec.title.chars().take(60).collect::<String>(),
                 rec.price.map(|p| format!("{p:.0} €")).unwrap_or_else(|| rec.price_text.clone()),
-                v.total,
+                v.worst,
+                v.possible,
                 if v.pending > 0 { format!(" ({} Teile folgen)", v.pending) } else { String::new() },
-                if v.is_deal { "  ★ DEAL" } else { "" }
+                if v.is_deal { "  ★ DEAL" } else if v.possible_deal { "  ☆ möglicher Deal" } else { "" }
             ));
             if rec.valuation.is_deal && self.notify(&rec) {
                 rec.notified = true;
@@ -209,17 +210,18 @@ pub fn telegram_text(rec: &AdRecord) -> String {
     let mut lines = vec![
         format!("<b>{}</b>", esc(&rec.title)),
         format!(
-            "Preis: {}{} | Teilewert: {:.0} € ({:+.0} €{})",
+            "Preis: {}{} | Worst Case: {:.0} € ({:+.0} €) | möglich: {:.0} €",
             rec.price.map(|p| format!("{p:.0} €")).unwrap_or_else(|| rec.price_text.clone()),
             if rec.negotiable { " VB" } else { "" },
-            v.total,
+            v.worst,
             v.diff.unwrap_or(0.0),
-            v.ratio.map(|r| format!(", {r:.2}x")).unwrap_or_default()
+            v.possible
         ),
     ];
     for p in &v.parts {
         if let Some(val) = p.value {
-            lines.push(format!("• {}: {:.0} €", esc(&p.label), val));
+            let mark = if p.origin == crate::valuation::Origin::Estimated { " (Schätzung)" } else { "" };
+            lines.push(format!("• {}: {:.0} €{mark}", esc(&p.label), val));
         }
     }
     lines.push(esc(&rec.location));
@@ -235,6 +237,18 @@ pub fn spawn(settings: Settings, dir: PathBuf, market: Arc<MarketService>, fetch
     let abort2 = abort.clone();
     std::thread::spawn(move || {
         let mut st = State { settings, store: Store::load(&dir), market, fetcher, location: None, events: ev_tx, repaint, abort: abort2 };
+        let outdated: Vec<usize> = st.store.ads.iter().enumerate().filter(|(_, a)| a.valuation.version < VALUATION_VERSION).map(|(i, _)| i).collect();
+        if !outdated.is_empty() {
+            for i in outdated {
+                let mut rec = st.store.ads[i].clone();
+                rec.extraction = extract(&rec.title, &rec.description);
+                rec.valuation = evaluate(&rec.extraction, rec.price, rec.negotiable, &st.market, &st.settings.deal, false);
+                st.store.ads[i] = rec.clone();
+                st.emit(Event::Ad(Box::new(rec)));
+            }
+            st.store.save();
+            st.log("Gespeicherte Anzeigen auf die neue Bewertung umgestellt (fehlende Preise folgen in der nächsten Runde)");
+        }
         let mut running = false;
         let mut next: Option<Instant> = None;
         let mut backoff = 1u32;

@@ -236,7 +236,7 @@ fn socket_query(s: &str, note: Option<String>) -> Option<Query> {
 }
 
 /// Schätz-Anfragen für Teile, die ein Komplett-PC haben muss, die aber nicht genannt sind.
-pub fn estimate_queries(e: &Extraction) -> Vec<(Category, String, Query)> {
+pub fn estimate_queries(e: &Extraction, include_psu_case: bool) -> Vec<(Category, String, Query)> {
     let mut out = Vec::new();
     if !e.flags.complete_pc || e.flags.integrated {
         return out;
@@ -249,7 +249,7 @@ pub fn estimate_queries(e: &Extraction) -> Vec<(Category, String, Query)> {
             }
         }
     }
-    if !has(Category::Psu) {
+    if include_psu_case && !has(Category::Psu) {
         let w = psu_watt_for(e);
         out.push((
             Category::Psu,
@@ -257,7 +257,7 @@ pub fn estimate_queries(e: &Extraction) -> Vec<(Category, String, Query)> {
             Query { key: format!("psu:{w}"), text: format!("netzteil {w}w"), matcher: Matcher::Psu { watt: w }, note: Some("nicht in der Anzeige – typische Leistung für diese Grafikkarte".into()) },
         ));
     }
-    if !has(Category::Case) {
+    if include_psu_case && !has(Category::Case) {
         out.push((
             Category::Case,
             "Gehäuse (nicht genannt)".into(),
@@ -443,6 +443,11 @@ impl MarketService {
     pub fn clear_cache(&self) {
         self.cache.lock().unwrap().clear();
         self.save();
+    }
+
+    /// Eintrag direkt in den Cache legen (für Tests).
+    pub fn insert_cached(&self, key: &str, entry: Entry) {
+        self.cache.lock().unwrap().insert(key.to_string(), entry);
     }
 
     pub fn cache_len(&self) -> usize {

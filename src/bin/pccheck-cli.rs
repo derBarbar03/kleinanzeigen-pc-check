@@ -51,7 +51,7 @@ fn main() {
             let mut ms = pc_check::market::MarketSettings::default();
             ms.use_ebay = std::env::var("NO_EBAY").is_err();
             let market = pc_check::market::MarketService::new(fetcher, ms, args.get(4).map(std::path::PathBuf::from));
-            let deal = pc_check::valuation::DealSettings { min_savings_eur: 100.0, min_ratio: 1.25, estimate_missing: true };
+            let deal = pc_check::valuation::DealSettings::default();
             for a in ads.iter().filter(|a| a["id"].as_str() == Some(args[3].as_str()) || args[3] == "all") {
                 let title = a["title"].as_str().unwrap_or("");
                 let (price, vb) = pc_check::kleinanzeigen::parse_price(a["price"].as_str().unwrap_or(""));
@@ -61,9 +61,11 @@ fn main() {
                 for p in &v.parts {
                     println!("  {:?} {:<52} {:>8}  {}  [{}]", p.origin, p.label, p.value.map(|x| format!("{x:.0} €")).unwrap_or("–".into()), p.source, p.query.clone().unwrap_or_default());
                     if !p.detail.is_empty() { println!("        {}", p.detail); }
+                    if let Some(u) = &p.ka_url { println!("        {u}"); }
+                    if let Some(u) = &p.ebay_url { println!("        {u}"); }
                     if let Some(n) = &p.note { println!("        Hinweis: {n}"); }
                 }
-                println!("  Summe {:.0} € (genannt {:.0} + geschätzt {:.0}), Differenz {:?}, Faktor {:?}, Deal {}", v.total, v.total_listed, v.total_estimated, v.diff, v.ratio, v.is_deal);
+                println!("  Worst Case {:.0} € · möglich {:.0} € · Differenz {:?} / {:?} · Deal {} · möglicher Deal {}", v.worst, v.possible, v.diff, v.diff_possible, v.is_deal, v.possible_deal);
                 for w in &v.warnings { println!("  ! {w}"); }
             }
         }
