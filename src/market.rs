@@ -463,8 +463,9 @@ impl MarketService {
         let s = self.settings.lock().unwrap().clone();
         let c = self.cache.lock().unwrap();
         let e = c.get(&q.key)?;
-        let empty = e.ka.is_none() && e.ebay.is_none();
-        let ttl = if empty { s.cache_days.min(1.0) } else { s.cache_days };
+        // Leere Ergebnisse und Einträge mit Abruffehlern (z.B. eBay-Sperre) nur einen Tag merken
+        let short = (e.ka.is_none() && e.ebay.is_none()) || e.ka_error.is_some() || e.ebay_error.is_some();
+        let ttl = if short { s.cache_days.min(1.0) } else { s.cache_days };
         if (now() - e.fetched) as f64 > ttl * 86400.0 {
             return None;
         }
