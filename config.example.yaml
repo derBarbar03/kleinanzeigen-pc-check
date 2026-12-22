@@ -1,0 +1,43 @@
+# Kopieren nach config.yaml und anpassen.
+
+search:
+  location: "71083 Herrenberg"   # wird automatisch in die Kleinanzeigen-Orts-ID übersetzt
+  radius_km: 20                   # erlaubt: 5, 10, 20, 30, 50, 100, 150, 200
+  category_slug: "s-pcs"          # Elektronik > PCs
+  category_id: 228
+  # Optional: fertige Such-URL aus dem Browser (Kategorie, Ort, Umkreis gewählt).
+  # Wenn gesetzt, werden die Angaben oben ignoriert.
+  url: ""
+  pages: 1                        # Ergebnisseiten pro Durchlauf (neueste zuerst)
+
+poll_minutes: 10                  # Abstand zwischen zwei Durchläufen
+request_delay_seconds: [3, 7]     # Pause zwischen einzelnen Seitenabrufen
+max_ads_per_cycle: 30
+
+deal:
+  min_savings_eur: 100            # Teilewert muss mind. so viel über dem Preis liegen
+  min_ratio: 1.25                 # ... und mind. 25 % über dem Preis
+
+pricing:
+  file: data/prices.yaml
+  assume_missing: true            # Komplett-PC: nicht genannte Teile (Mainboard, Netzteil, Gehäuse) pauschal ansetzen
+  market_lookup: true             # CPU/GPU/RAM-Werte aus aktuellen Kleinanzeigen-Angeboten ermitteln
+  market:
+    cache_days: 3
+    min_samples: 5
+    asking_to_sold_factor: 0.9    # Angebotspreise liegen meist über den tatsächlichen Verkaufspreisen
+    max_lookups_per_cycle: 6
+
+llm:
+  enabled: false                  # true = Komponenten mit Claude erkennen (genauer, kostet API-Gebühren)
+  model: claude-opus-5-6
+  effort: low
+
+notify:
+  telegram:
+    enabled: false
+    bot_token: ""
+    chat_id: ""
+
+database: data/pcdeal.sqlite
+report: report.html
