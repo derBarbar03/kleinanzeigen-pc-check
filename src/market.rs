@@ -67,6 +67,9 @@ pub struct Entry {
     pub ka_used: bool,
     #[serde(default)]
     pub ebay_used: bool,
+    /// Version der Treffer-Regeln, mit der der Wert ermittelt wurde
+    #[serde(default)]
+    pub rules: u32,
     pub fetched: i64,
     /// älter als die eingestellte Merkdauer – wird bei Gelegenheit aufgefrischt
     #[serde(skip)]
@@ -97,7 +100,7 @@ pub struct MarketSettings {
 
 impl Default for MarketSettings {
     fn default() -> Self {
-        MarketSettings { use_kleinanzeigen: true, use_ebay: true, basis: PriceBasis::EbayFirst, min_samples: 4, cache_days: 3.0, max_lookups_per_cycle: 40 }
+        MarketSettings { use_kleinanzeigen: true, use_ebay: true, basis: PriceBasis::EbayFirst, min_samples: 4, cache_days: 3.0, max_lookups_per_cycle: 120 }
     }
 }
 
@@ -171,7 +174,7 @@ pub fn query_for(p: &Part) -> Option<Query> {
         }
         Category::Storage => {
             let kind = a.storage_kind?;
-            let gb = a.gb?;
+            let gb = nominal_capacity(a.gb?);
             let t = match kind {
                 StorageKind::Nvme => "nvme",
                 StorageKind::Ssd => "ssd",
@@ -221,6 +224,24 @@ pub fn query_for(p: &Part) -> Option<Query> {
             Some(Query { key: format!("{}:{}", if p.category == Category::Case { "case" } else { "cooler" }, tokens.join("-")), text: tokens.join(" "), matcher: Matcher::Tokens(tokens), note: None })
         }
     }
+}
+
+/// Formatierte Kapazität (z.B. 932 GB, 465 GB, 1863 GB) auf die Nenngröße der Platte runden.
+pub fn nominal_capacity(gb: u32) -> u32 {
+    const NOMINAL: &[u32] = &[120, 128, 240, 250, 256, 480, 500, 512, 960, 1000, 2000, 3000, 4000, 6000, 8000, 10000, 12000, 16000, 18000, 20000];
+    if NOMINAL.contains(&gb) {
+        return gb;
+    }
+    // Windows zeigt GiB: 1 TB = 931 GB, 500 GB = 465 GB
+    let decimal = (gb as f64 * 1.073_741_824).round() as u32;
+    *NOMINAL
+        .iter()
+        .min_by(|a, b| {
+            let da = (**a as f64 - decimal as f64).abs() / **a as f64;
+            let db = (**b as f64 - decimal as f64).abs() / **b as f64;
+            da.partial_cmp(&db).unwrap()
+        })
+        .unwrap_or(&gb)
 }
 
 fn strip_suffix_for_search(t: &str) -> String {
@@ -292,82 +313,123 @@ fn psu_watt_for(e: &Extraction) -> u32 {
 
 // ------------------------------------------------------------------ Titelprüfung
 
+static PART_CPU: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"prozessor|\bcpu\b|\btray\b|\bboxed\b").unwrap());
+static PART_GPU: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"grafikkarte|\bgpu\b|graphics card").unwrap());
+static PART_RAM: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"arbeitsspeicher|\bram\b|dimm|riegel|\bkit\b").unwrap());
+static PART_STORAGE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\bssd\b|\bhdd\b|festplatte|nvme|m\.2").unwrap());
+static PART_BOARD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"mainboard|motherboard").unwrap());
+static SERVER_RAM: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\becc\b|rdimm|lrdimm|registered|\bserver\b|\breg\b").unwrap());
 static BAD_TITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new(r"defekt|bastler|kaputt|suche|tausch|ankauf|für teile|ohne funktion|nur karton|ovp leer|nur ovp|leerkarton|backplate|halterung|kühler für|wasserblock|waterblock|lüfter für|nur lüfter|ersatzlüfter|kabel|adapter|riser|bracket|attrappe|dummy|gesucht|reserviert|notebook|laptop").unwrap()
 });
 
 /// Beschreibt der Titel genau dieses Teil?
 pub fn title_matches(m: &Matcher, title: &str) -> bool {
+    match_title(m, title).is_ok()
+}
+
+/// Wie `title_matches`, aber mit Begründung bei Ablehnung (für die Fehlersuche und die Anzeige).
+pub fn match_title(m: &Matcher, title: &str) -> Result<(), String> {
     let tl = title.to_lowercase();
-    if BAD_TITLE.is_match(&tl) {
-        return false;
+    if let Some(b) = BAD_TITLE.find(&tl) {
+        return Err(format!("Ausschlusswort „{}“", b.as_str()));
     }
     let e = extract(title, "");
     let f = &e.flags;
     if f.wanted || f.trade || f.defect || f.multi || f.integrated {
-        return false;
+        return Err("Gesuch/Tausch/Defekt/mehrere/Komplettgerät".into());
     }
     let main: Vec<&Part> = e.parts.iter().filter(|p| matches!(p.category, Category::Cpu | Category::Gpu | Category::Ram | Category::Mainboard) && !p.attrs.guessed).collect();
-    let pc_like = f.pc_title && !matches!(m, Matcher::CaseGeneric | Matcher::Tokens(_));
+    // "PC" im Titel heißt nicht immer Komplett-PC: "Ryzen 7 5700G Prozessor … PC Gaming", "32GB DDR4 – Gaming PC Arbeitsspeicher".
+    // Steht das Teil samt Teile-Wort vor dem PC-Wort, ist es ein Einzelteil-Angebot.
+    let part_word = match m {
+        Matcher::Key { category: Category::Cpu, .. } => PART_CPU.is_match(&tl),
+        Matcher::Key { category: Category::Gpu, .. } => PART_GPU.is_match(&tl),
+        Matcher::Ram { .. } => PART_RAM.is_match(&tl),
+        Matcher::Storage { .. } => PART_STORAGE.is_match(&tl),
+        Matcher::Chipset(_) | Matcher::Socket(_) => PART_BOARD.is_match(&tl),
+        Matcher::Psu { .. } => tl.contains("netzteil"),
+        _ => false,
+    };
+    let norm = crate::text::normalize(title);
+    let part_first = match (main.first().map(|p| p.pos).or_else(|| e.parts.first().map(|p| p.pos)), crate::extract::misc::pc_word_pos(&norm)) {
+        (Some(pp), Some(pw)) => pp < pw,
+        _ => false,
+    };
+    let pc_like = f.pc_title && !matches!(m, Matcher::CaseGeneric | Matcher::Tokens(_)) && !(part_word && part_first);
+    if pc_like {
+        return Err("Komplett-PC".into());
+    }
+    let names = || main.iter().map(|p| p.key.clone()).collect::<Vec<_>>().join(", ");
+    let ok = |cond: bool, why: &str| if cond { Ok(()) } else { Err(why.to_string()) };
     match m {
         Matcher::Key { category, key, vram, alt } => {
-            if pc_like || main.len() != 1 || main[0].category != *category || (&main[0].key != key && !alt.contains(&main[0].key)) {
-                return false;
+            if main.is_empty() {
+                return Err("kein Modell im Titel erkannt".into());
+            }
+            if main.len() > 1 {
+                return Err(format!("mehrere Teile im Titel ({})", names()));
+            }
+            if main[0].category != *category || (&main[0].key != key && !alt.contains(&main[0].key)) {
+                return Err(format!("anderes Modell ({})", main[0].key));
             }
             match (vram, main[0].attrs.vram) {
-                (Some(want), Some(got)) => *want == got,
-                _ => true,
+                (Some(want), Some(got)) if *want != got => Err(format!("andere Speichergröße ({got} GB)")),
+                _ => Ok(()),
             }
         }
         Matcher::Ram { gb, kind, sodimm } => {
-            if pc_like || main.len() != 1 || main[0].category != Category::Ram {
-                return false;
+            if main.len() != 1 || main[0].category != Category::Ram {
+                return Err(if main.is_empty() { "keine RAM-Angabe erkannt".into() } else { format!("andere/mehrere Teile ({})", names()) });
             }
             let r = &main[0].attrs;
-            r.gb == Some(*gb) && r.ram_kind.map(|k| k == *kind).unwrap_or(false) && r.sodimm == *sodimm
+            ok(!SERVER_RAM.is_match(&tl), "Server-RAM (ECC/Registered)")?;
+            ok(r.gb == Some(*gb), "andere Größe")?;
+            ok(r.ram_kind.map(|k| k == *kind).unwrap_or(false), "anderer oder fehlender DDR-Typ")?;
+            ok(r.sodimm == *sodimm, if *sodimm { "kein SO-DIMM" } else { "SO-DIMM (Notebook)" })
         }
         Matcher::Storage { gb, kind } => {
-            if pc_like || !main.is_empty() {
-                return false;
-            }
+            ok(main.is_empty(), "weitere Teile im Titel")?;
+            ok(!tl.contains("extern") && !tl.contains("usb"), "externe Platte/USB")?;
             let st: Vec<&Part> = e.all(Category::Storage).collect();
-            if st.len() != 1 || st[0].attrs.guessed {
-                return false;
-            }
+            ok(st.len() == 1, if st.is_empty() { "keine Speicherangabe erkannt" } else { "mehrere Laufwerke" })?;
+            ok(!st[0].attrs.guessed, "Typ (SSD/HDD/NVMe) nicht erkennbar")?;
             let g = st[0].attrs.gb.unwrap_or(0) as f64;
-            (g - *gb as f64).abs() / (*gb as f64) <= 0.1 && st[0].attrs.storage_kind == Some(*kind) && !tl.contains("extern") && !tl.contains("usb")
+            ok((g - *gb as f64).abs() / (*gb as f64) <= 0.1, "andere Kapazität")?;
+            ok(st[0].attrs.storage_kind == Some(*kind), "anderer Typ (SSD/NVMe/HDD)")
         }
         Matcher::Chipset(cs) => {
-            !pc_like
-                && main.len() == 1
-                && main[0].category == Category::Mainboard
-                && main[0].attrs.chipset.as_deref() == Some(cs.as_str())
+            ok(main.len() == 1 && main[0].category == Category::Mainboard, if main.is_empty() { "kein Chipsatz erkannt" } else { "Bundle oder anderes Teil" })?;
+            ok(main[0].attrs.chipset.as_deref() == Some(cs.as_str()), "anderer Chipsatz")
         }
-        Matcher::Socket(s) => {
-            if pc_like || main.len() != 1 || main[0].category != Category::Mainboard {
-                return false;
-            }
+        Matcher::Socket(sock) => {
+            ok(main.len() == 1 && main[0].category == Category::Mainboard, "kein einzelnes Mainboard")?;
             let b = &main[0].attrs;
-            b.socket.as_deref() == Some(s.as_str()) || b.chipset.as_deref().and_then(board::socket_of_chipset) == Some(s.as_str())
+            ok(b.socket.as_deref() == Some(sock.as_str()) || b.chipset.as_deref().and_then(board::socket_of_chipset) == Some(sock.as_str()), "anderer Sockel")
         }
         Matcher::Psu { watt } => {
-            let p = e.first(Category::Psu);
-            !pc_like && main.is_empty() && p.map(|p| p.attrs.watt == Some(*watt)).unwrap_or(false)
+            ok(main.is_empty(), "weitere Teile im Titel")?;
+            match e.first(Category::Psu) {
+                None => Err("keine Wattangabe mit Netzteil-Bezug".into()),
+                Some(p) => ok(p.attrs.watt == Some(*watt), "andere Leistung"),
+            }
         }
         Matcher::Tokens(tokens) => {
+            ok(main.is_empty() && !f.pc_title, "weitere Teile im Titel")?;
             let compact = tl.replace([' ', '-', '!'], "");
-            main.is_empty() && !f.pc_title && tokens.iter().all(|t| tl.contains(t.as_str()) || compact.contains(&t.replace('-', "")))
+            ok(tokens.iter().all(|t| tl.contains(t.as_str()) || compact.contains(&t.replace('-', ""))), "Modellname nicht vollständig im Titel")
         }
         Matcher::Aio(size) => {
-            main.is_empty() && !f.pc_title && tl.contains(size.as_str()) && ["aio", "wasserkühlung", "liquid", "wakü", "all in one", "all-in-one"].iter().any(|w| tl.contains(w))
+            ok(main.is_empty() && !f.pc_title, "weitere Teile im Titel")?;
+            ok(tl.contains(size.as_str()) && ["aio", "wasserkühlung", "liquid", "wakü", "all in one", "all-in-one"].iter().any(|w| tl.contains(w)), "keine AIO dieser Größe")
         }
         Matcher::CaseGeneric => {
-            main.is_empty()
-                && e.first(Category::Psu).is_none()
-                && (tl.contains("gehäuse") || tl.contains("case") || tl.contains("tower"))
-                && !["lüfter", "festplatte", "mainboard", "netzteil", "board", "cpu", "ram", "ssd", "kit", "halter", "pc mit", "inkl", "mit "]
-                    .iter()
-                    .any(|w| tl.contains(w))
+            ok(main.is_empty() && e.first(Category::Psu).is_none(), "weitere Teile im Titel")?;
+            ok(tl.contains("gehäuse") || tl.contains("case") || tl.contains("tower"), "kein Gehäuse")?;
+            ok(
+                !["lüfter", "festplatte", "mainboard", "netzteil", "board", "cpu", "ram", "ssd", "kit", "halter", "pc mit", "inkl", "mit "].iter().any(|w| tl.contains(w)),
+                "Zubehör oder Bundle",
+            )
         }
     }
 }
@@ -401,6 +463,9 @@ pub fn robust_stats(mut prices: Vec<(String, f64)>) -> Option<Stats> {
 
 // ------------------------------------------------------------------ Dienst mit Cache
 
+/// Bei Änderungen an Suchanfragen/Titelprüfung erhöhen: ältere Werte werden dann im Hintergrund neu ermittelt.
+pub const MATCH_RULES: u32 = 2;
+
 pub enum Lookup {
     Found(Entry),
     /// noch nicht abgefragt (Abfrage-Budget dieser Runde erschöpft oder offline)
@@ -413,6 +478,8 @@ pub struct MarketService {
     cache: Mutex<HashMap<String, Entry>>,
     path: Option<PathBuf>,
     used: AtomicUsize,
+    /// Vorrang: Abfragen ohne Rundenbudget (für eine einzelne, gerade angesehene Anzeige)
+    priority: std::sync::atomic::AtomicBool,
     /// ungespeicherte Änderungen (gespeichert wird gesammelt, nicht nach jeder Abfrage)
     dirty: std::sync::atomic::AtomicBool,
     /// gesetzt, wenn eine Quelle uns blockiert – dann pausiert die Quelle bis zum nächsten Start
@@ -442,8 +509,29 @@ impl MarketService {
             path,
             used: AtomicUsize::new(0),
             dirty: std::sync::atomic::AtomicBool::new(false),
+            priority: std::sync::atomic::AtomicBool::new(false),
             ka_blocked: Mutex::new(false),
             ebay_blocked: Mutex::new(false),
+        }
+    }
+
+    pub fn set_priority(&self, on: bool) {
+        self.priority.store(on, Ordering::SeqCst);
+    }
+
+    /// Wie viele Abfragen in dieser Runde noch möglich sind.
+    pub fn budget_left(&self) -> usize {
+        let max = self.settings.lock().unwrap().max_lookups_per_cycle;
+        max.saturating_sub(self.used.load(Ordering::SeqCst))
+    }
+
+    /// Einträge verwerfen, damit sie neu abgefragt werden.
+    pub fn invalidate(&self, keys: &[String]) {
+        let mut c = self.cache.lock().unwrap();
+        for k in keys {
+            if let Some(e) = c.get_mut(k) {
+                e.fetched = 0;
+            }
         }
     }
 
@@ -494,7 +582,7 @@ impl MarketService {
         // Leere Ergebnisse und Einträge mit Abruffehlern (z.B. eBay-Sperre) nur einen Tag merken
         let short = (e.ka.is_none() && e.ebay.is_none()) || e.ka_error.is_some() || e.ebay_error.is_some();
         let ttl = if short { s.cache_days.min(1.0) } else { s.cache_days };
-        e.stale = (now() - e.fetched) as f64 > ttl * 86400.0;
+        e.stale = (now() - e.fetched) as f64 > ttl * 86400.0 || e.rules < MATCH_RULES;
         Some(e)
     }
 
@@ -508,7 +596,8 @@ impl MarketService {
             }
         }
         let s = self.settings.lock().unwrap().clone();
-        if !allow_fetch || self.used.fetch_add(1, Ordering::SeqCst) >= s.max_lookups_per_cycle {
+        let priority = self.priority.load(Ordering::SeqCst);
+        if !allow_fetch || (!priority && self.used.fetch_add(1, Ordering::SeqCst) >= s.max_lookups_per_cycle) {
             return match cached {
                 Some(e) => Lookup::Found(e),
                 None => Lookup::Pending,
@@ -517,6 +606,7 @@ impl MarketService {
         let mut entry = Entry { fetched: now(), ..Default::default() };
         entry.ka_used = s.use_kleinanzeigen;
         entry.ebay_used = s.use_ebay;
+        entry.rules = MATCH_RULES;
         if s.use_kleinanzeigen && *self.ka_blocked.lock().unwrap() {
             entry.ka_error = Some("Kleinanzeigen blockiert den Zugriff – pausiert bis zum Neustart".into());
         }
@@ -526,16 +616,28 @@ impl MarketService {
         if s.use_kleinanzeigen && !*self.ka_blocked.lock().unwrap() {
             match self.fetcher.get(&kleinanzeigen::market_search_url(&q.text)) {
                 Ok(html) => {
-                    let items = kleinanzeigen::parse_search_results(&html);
+                    let mut items = kleinanzeigen::parse_search_results(&html);
+                    let matching = |items: &[kleinanzeigen::AdSummary]| -> Vec<(String, f64)> {
+                        items
+                            .iter()
+                            .filter_map(|it| {
+                                let (p, _) = kleinanzeigen::parse_price(&it.price_text);
+                                p.filter(|p| *p >= 5.0 && title_matches(&q.matcher, &it.title)).map(|p| (it.title.clone(), p))
+                            })
+                            .collect()
+                    };
+                    // Wenige passende Treffer auf Seite 1, aber es gibt mehr? Dann Seite 2 dazunehmen.
+                    if matching(&items).len() < 8 && items.len() >= 25 {
+                        if let Ok(h2) = self.fetcher.get(&kleinanzeigen::market_search_url_page(&q.text, 2)) {
+                            for it in kleinanzeigen::parse_search_results(&h2) {
+                                if !items.iter().any(|x| x.id == it.id) {
+                                    items.push(it);
+                                }
+                            }
+                        }
+                    }
                     entry.ka_seen = items.len();
-                    let prices: Vec<(String, f64)> = items
-                        .into_iter()
-                        .filter_map(|it| {
-                            let (p, _) = kleinanzeigen::parse_price(&it.price_text);
-                            p.filter(|p| *p >= 5.0 && title_matches(&q.matcher, &it.title)).map(|p| (it.title, p))
-                        })
-                        .collect();
-                    entry.ka = robust_stats(prices).filter(|st| st.n >= s.min_samples);
+                    entry.ka = robust_stats(matching(&items)).filter(|st| st.n >= s.min_samples);
                 }
                 Err(e) => {
                     if matches!(e, FetchError::Blocked(_)) {
@@ -643,6 +745,25 @@ mod tests {
         assert!(!title_matches(&psu, "Netzteil 750W"));
         let sock = Matcher::Socket("am4".into());
         assert!(title_matches(&sock, "Asus Prime B450M-A Mainboard"));
+    }
+
+    #[test]
+    fn corpus_false_negatives() {
+        let ram = Matcher::Ram { gb: 32, kind: RamKind::Ddr4, sodimm: false };
+        assert!(title_matches(&ram, "G.Skill Ripjaws V DDR4 3200 MHz 32GB (4 x 8 GB) CL16-18-18-38"));
+        assert!(title_matches(&ram, "32GB DDR4 RAM 3200 MHz (2x16GB) – Gaming PC Arbeitsspeicher"));
+        assert!(!title_matches(&ram, "1x 32GB DDR4 ECC RAM von Samsung (2400T)"));
+        assert!(!title_matches(&ram, "32GB DDR4 RAM 3200 MHz – Gaming PC Ryzen 5 3600"));
+        let cpu = Matcher::Key { category: Category::Cpu, key: "amd:ryzen-7-5700g".into(), vram: None, alt: vec![] };
+        assert!(title_matches(&cpu, "AMD Ryzen 7 5700G Prozessor CPU AM4 PC Gaming Cezanne Family Vega"));
+        assert!(!title_matches(&cpu, "Gaming PC AMD Ryzen 7 5700G Prozessor"));
+        assert_eq!(nominal_capacity(932), 1000);
+        assert_eq!(nominal_capacity(465), 500);
+        assert_eq!(nominal_capacity(1863), 2000);
+        assert_eq!(nominal_capacity(238), 256);
+        assert_eq!(nominal_capacity(512), 512);
+        let e = extract("PC", "Speicher: 932 GB");
+        assert_eq!(query_for(e.first(Category::Storage).unwrap()).unwrap().text, "1tb ssd");
     }
 
     #[test]

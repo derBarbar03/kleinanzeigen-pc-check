@@ -132,7 +132,9 @@ static INTEGRATED: LazyLock<Regex> = re!(
     r"\b(imac|mac\s?mini|mac\s?studio|mac\s?pro|macbook|all[\s-]in[\s-]one[\s-]?pc|aio[\s-]pc|surface|raspberry|thin\s?client|notebook|laptop|tablet|chromebook|nuc|touch[\s-]?panel|panel[\s-]?pc|kassensystem|playstation|xbox|steam\s?deck|nas)\b"
 );
 static BUNDLE: LazyLock<Regex> = re!(r"bundle|aufrüst|aufruest|\bkit\b|\bset\b|kombi|paket|\+\s*(cpu|ram|prozessor|mainboard)");
-static MULTI: LazyLock<Regex> = re!(r"\b([2-9]|zwei|drei|vier|fünf)\s*(x\s*)?(pcs|rechner|computer|stück|gaming\s?pcs|geräte)\b|\bx\s?[2-9]\b|\bkonvolut\b|\bposten\b|\bsammlung\b");
+static MULTI: LazyLock<Regex> = re!(r"\b([2-9]|zwei|drei|vier|fünf)\s*(x\s*)?(pcs|rechner|computer|stück|gaming\s?pcs|geräte)\b|\bkonvolut\b|\bposten\b|\bsammlung\b");
+/// "x2" / "X 2" als Mengenangabe – aber nicht "4 x 8 GB"
+static TIMES_N: LazyLock<Regex> = re!(r"(\d\s*)?\bx\s?([2-9])\b(\s*(gb|tb|g\b|mb))?");
 static EXTRAS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     vec![
         ("Monitor", Regex::new(r"\b(monitor|bildschirm|display)\b").unwrap()),
@@ -166,6 +168,11 @@ static OHNE: LazyLock<Regex> = re!(r"\b(ohne|kein|keine|keinen|exklusive|exkl\.?
 static FEHLT: LazyLock<Regex> = re!(
     r"\b(cpu|prozessor|grafikkarte|gpu|graka|ram|arbeitsspeicher|festplatte|ssd|hdd|netzteil|mainboard|gehäuse)\b[^\n.,]{0,25}?\b(fehlt|fehlen|nicht\s+(?:mehr\s+)?(?:enthalten|dabei|inklusive|inbegriffen|vorhanden|verbaut|im\s+lieferumfang|im\s+preis)|ausgebaut|separat|wurde\s+verkauft|bereits\s+verkauft|wird\s+nicht\s+mitverkauft|gehört\s+nicht\s+dazu)"
 );
+
+/// Position des ersten Komplett-PC-Worts im (normalisierten) Text.
+pub fn pc_word_pos(t: &str) -> Option<usize> {
+    PC_TITLE.find(t).map(|m| m.start())
+}
 
 fn sentence_at(t: &str, pos: usize) -> &str {
     let s = t[..pos].rfind(['.', '!', '?', '\n']).map(|i| i + 1).unwrap_or(0);
@@ -233,6 +240,7 @@ pub fn flags(title: &Doc, desc: &Doc) -> Flags {
         f.integrated_reason = Some(format!("Komplettgerät ({})", m.as_str()));
     }
     f.bundle = BUNDLE.is_match(tt);
-    f.multi = MULTI.is_match(tt) || (desc.text.contains("pc 1") && desc.text.contains("pc 2"));
+    let times_n = TIMES_N.captures_iter(tt).any(|c| c.get(1).is_none() && c.get(3).is_none());
+    f.multi = MULTI.is_match(tt) || times_n || (desc.text.contains("pc 1") && desc.text.contains("pc 2"));
     f
 }

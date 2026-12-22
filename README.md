@@ -36,6 +36,9 @@ Für jedes erkannte Teil baut die App eine Suche (z.B. „rtx 3060“, „16gb d
 - **Kleinanzeigen**: aktuelle Angebote bundesweit in *PC-Zubehör & Software*
 - **eBay**: verkaufte, gebrauchte Artikel, also tatsächlich gezahlte Preise
 
+Gibt es auf der ersten Ergebnisseite weniger als 8 passende Angebote, liest die App die zweite Seite dazu. Formatierte Kapazitäten
+werden auf die Nenngröße gerundet (932 GB → 1 TB, 465 GB → 500 GB).
+
 Gezählt werden nur Treffer, deren Titel **genau dieses Teil** beschreibt. Aussortiert werden andere Modelle (RTX 3070 Ti bei Suche nach
 RTX 3070), Komplett-PCs, Bundles, Gesuche, Tauschangebote, Defekte und Zubehör wie Backplates. Der Wert ist der Median nach Entfernen von
 Ausreißern. Unter den Standard-Einstellungen gilt:
@@ -64,6 +67,11 @@ die App auch keine Preise ab. Das lässt sich in den Einstellungen abschalten.
 
 Unter jedem bewerteten Teil stehen der Suchbegriff und **Direktlinks zur Kleinanzeigen- und zur eBay-Suche**, auch wenn dort nichts
 gefunden wurde. So lässt sich jeder Wert nachprüfen.
+
+**„Preis wird noch abgefragt“** heißt: Für dieses Teil wurde noch nicht gesucht (nicht: nichts gefunden). Die App fragt nacheinander
+mit Pausen ab, höchstens 120 Preise pro Runde. Fehlende Preise schon gelesener Anzeigen kommen in jeder Runde zuerst dran; neue
+Anzeigen liest die App nur, solange Abfragen übrig sind, damit sie nicht ohne Preise erscheinen. Wird eine Anzeige mit fehlenden
+Preisen geöffnet, fragt die App diese sofort ab. **„Preise neu abfragen“** in der Detailansicht holt alle Preise einer Anzeige frisch.
 
 **Deal** (Standard): Worst Case mindestens 100 € **und** 25 % über dem Preis. Reicht es nur mit den Schätzungen, zeigt die Liste
 „◇ möglicher Deal“. Gesuche, Tauschangebote, mögliche Defekte, Komplettgeräte (Apple, All-in-One, Laptop, Mini-PC mit Mobil-CPU) und

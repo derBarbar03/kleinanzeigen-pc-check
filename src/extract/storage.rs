@@ -29,8 +29,8 @@ enum Kw {
 
 static KEYWORDS: LazyLock<Vec<(Kw, Regex)>> = LazyLock::new(|| {
     vec![
-        (Kw::Nvme, Regex::new(r"nvme|nvmi|\bnvm\b|m\.\s?2\b|\bm2\b|pcie|pci-e|gen\s?[345]\s?x4|\b9[789]0\s?(evo|pro)|\b970\b|\bsn\d{3,4}x?\b|\bp[1235]\s?(plus)?\b|\bt[57]00\b|\bnv[123]\b|kc[23]000|\bmp[5-7]00|firecuda\s?5[23]0|\bnm\d{3}\b|sx[68][02]00|\bpm9[89]1|\bpm9a1|renegade|\bxpg\b|\b980\b|\b990\b|\bp41\b|\bkc3000|\bspatium").unwrap()),
-        (Kw::Ssd, Regex::new(r"\bssds?\b|solid\s?state|8[5-7]0\s?(evo|qvo|pro)|\bmx[15]00|\bbx500|\ba400\b|ssd\s?plus|\bsu[6-8]\d0|\bultra\s?3d|\bwd\s?green\s?ssd").unwrap()),
+        (Kw::Nvme, Regex::new(r"nvme|nvmi|\bnvm\b|ssd\s?9[789]0|m\.\s?2\b|\bm2\b|pcie|pci-e|gen\s?[345]\s?x4|\b9[789]0\s?(evo|pro)|\b970\b|\bsn\d{3,4}x?\b|\bp[1235]\s?(plus)?\b|\bt[57]00\b|\bnv[123]\b|kc[23]000|\bmp[5-7]00|firecuda\s?5[23]0|\bnm\d{3}\b|sx[68][02]00|\bpm9[89]1|\bpm9a1|renegade|\bxpg\b|\b980\b|\b990\b|\bp41\b|\bkc3000|\bspatium").unwrap()),
+        (Kw::Ssd, Regex::new(r"\bssd|solid\s?state|8[5-7]0\s?(evo|qvo|pro)|\bmx[15]00|\bbx500|\ba400\b|ssd\s?plus|\bsu[6-8]\d0|\bultra\s?3d|\bwd\s?green\s?ssd").unwrap()),
         (Kw::HddWeak, Regex::new(r"festplatten?|festplate|datenträger").unwrap()),
         (Kw::Hdd, Regex::new(r"\bhdds?\b|barracuda|ironwolf|wd\s?(blue|red|green|purple)|seagate|toshiba|hitachi|\d{4}\s?(rpm|u/min|upm)|\b3[.,]5\s?(zoll|\x22)|magnet").unwrap()),
         (Kw::Ram, Regex::new(r"\bram\b|arbeitsspeicher|(?:^|[^g\w])ddr\s?[2-5]|\bdimm|\bmhz|\bcl\d{2}\b|riegel").unwrap()),
@@ -61,6 +61,20 @@ fn classify(doc: &Doc, start: usize, end: usize) -> Option<(Kw, usize)> {
         }
         if best.is_some() {
             break;
+        }
+    }
+    // Titel wie "Crucial MX500 - 500GB - SATA SSD": Kapazität und Typ in verschiedenen Abschnitten.
+    // Im kurzen Titel zählt dann das Schlüsselwort irgendwo im Titel (wenn es nur eine Kapazität gibt).
+    if best.is_none() && doc.is_title && CAP.find_iter(t).count() == 1 {
+        for (kw, rx) in KEYWORDS.iter() {
+            if let Some(km) = rx.find(t) {
+                let d = 30; // gilt als "nah genug", aber schwächer als im selben Abschnitt
+                let prio = matches!(kw, Kw::Ram | Kw::Gpu | Kw::Skip);
+                if best.map(|(bd, bk): (usize, Kw)| prio && !matches!(bk, Kw::Ram | Kw::Gpu | Kw::Skip) || d < bd).unwrap_or(true) {
+                    let _ = km;
+                    best = Some((d, *kw));
+                }
+            }
         }
     }
     best.map(|(d, k)| (k, d))

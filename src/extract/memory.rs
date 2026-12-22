@@ -24,6 +24,7 @@ static MAX_BEFORE: LazyLock<Regex> = re!(
 );
 static GPU_BEFORE: LazyLock<Regex> = re!(r"(rtx|gtx|rx|gt|arc|quadro|radeon|ti|super|xt|xtx)\s*[\w\s]{0,6}$");
 static STORAGE_WORD: LazyLock<Regex> = re!(r"ssd|hdd|nvme|festplatte|m\.2");
+static GPU_IN_SEG: LazyLock<Regex> = re!(r"\b(rtx|gtx|rx|gt|arc|radeon|geforce|quadro)\s*-?\s*\d|grafikkarte|gddr|\bvram\b|\bmech\b|\bwindforce\b|\bventus\b");
 static SODIMM: LazyLock<Regex> = re!(r"so-?dimm|sodimm|notebook[\s-]?ram|laptop[\s-]?ram");
 
 /// Wörter, die zwischen "16GB" und "RAM/DDR4" stehen dürfen (Marke, Serie, Farbe).
@@ -63,7 +64,9 @@ pub fn find(doc: &Doc) -> Vec<Cand> {
         // "1x16 GB" ist auch ohne Schlüsselwort RAM, solange kein Speicher-Wort im Teilsatz steht
         let (cs, ce) = doc.clause_bounds(m.start());
         let storage_word = STORAGE_WORD.is_match(&t[cs..ce]);
-        let module_like = per <= 64 && !storage_word;
+        // "RX 6600 XT MECH 2X 8GB" ist VRAM, kein RAM
+        let gpu_context = GPU_IN_SEG.is_match(doc.seg_text(m.start()));
+        let module_like = per <= 64 && !storage_word && !gpu_context;
         if !(labeled || ramword || module_like) || doc.optional_at(m.start()) {
             continue;
         }

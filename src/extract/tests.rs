@@ -207,3 +207,13 @@ fn corpus_regressions() {
     // Mehrere Geräte
     assert!(extract("T530 Mini PC X2 zwei PCs", "").flags.multi);
 }
+
+#[test]
+fn title_storage_and_gpu_modules() {
+    let st = |t: &str| extract(t, "").first(Category::Storage).map(|p| (p.attrs.storage_kind.unwrap(), p.attrs.gb.unwrap()));
+    assert_eq!(st("Festplatte SSD | Samsung 860 EVO | 500GB"), Some((StorageKind::Ssd, 500)));
+    assert_eq!(st("Crucial MX500 - 500GB - SATA SSD - 2,5 Zoll"), Some((StorageKind::Ssd, 500)));
+    assert_eq!(st("Samsung SSD980 500GB"), Some((StorageKind::Nvme, 500)));
+    assert!(extract("MSI Radeon RX 6600 XT MECH 2X 8GB – Voll funktionsfähig", "").first(Category::Ram).is_none());
+    assert_eq!(extract("Corsair Vengeance 2x 8GB", "").first(Category::Ram).unwrap().attrs.gb, Some(16));
+}

@@ -102,7 +102,12 @@ pub const MAX_RESULTS: usize = 1250;
 
 /// Bundesweite Suche in "PC-Zubehör & Software" (c225), nur Angebote.
 pub fn market_search_url(query: &str) -> String {
-    format!("{BASE}/s-pc-zubehoer-software/anzeige:angebote/{}/k0c225", slug(query))
+    market_search_url_page(query, 1)
+}
+
+pub fn market_search_url_page(query: &str, page: u32) -> String {
+    let page_part = if page > 1 { format!("seite:{page}/") } else { String::new() };
+    format!("{BASE}/s-pc-zubehoer-software/anzeige:angebote/{page_part}{}/k0c225", slug(query))
 }
 
 pub fn slug(q: &str) -> String {

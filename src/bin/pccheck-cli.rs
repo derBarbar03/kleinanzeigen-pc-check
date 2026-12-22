@@ -122,6 +122,25 @@ fn main() {
             let _ = w.tx.send(pc_check::monitor::Cmd::Shutdown);
             std::thread::sleep(std::time::Duration::from_millis(300));
         }
+        Some("probe") => {
+            // probe "<Teile-Text>" : zeigt je Teil die Kleinanzeigen-Treffer und ob/warum sie zählen
+            let e = extract("", &args[2]);
+            let fetcher = pc_check::net::Fetcher::new((2.5, 4.0));
+            for p in &e.parts {
+                let Some(q) = pc_check::market::query_for(p) else { println!("== {}: keine Suchanfrage", p.label); continue };
+                let url = pc_check::kleinanzeigen::market_search_url(&q.text);
+                println!("== {} -> „{}“ {}", p.label, q.text, url);
+                let html = fetcher.get(&url).unwrap_or_default();
+                let mut ok = 0;
+                for it in pc_check::kleinanzeigen::parse_search_results(&html) {
+                    let (price, _) = pc_check::kleinanzeigen::parse_price(&it.price_text);
+                    let r = pc_check::market::match_title(&q.matcher, &it.title);
+                    if r.is_ok() && price.unwrap_or(0.0) >= 5.0 { ok += 1; }
+                    println!("   {} {:>10}  {:<70} {}", if r.is_ok() { "OK" } else { "--" }, it.price_text, it.title.chars().take(70).collect::<String>(), r.err().unwrap_or_default());
+                }
+                println!("   => {ok} passende Angebote");
+            }
+        }
         _ => eprintln!("Benutzung: pccheck-cli analyze <titel> < beschreibung | corpus <ads.json> [id]"),
     }
 }

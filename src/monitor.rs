@@ -29,6 +29,8 @@ pub enum Cmd {
     Reevaluate,
     /// Kleinanzeigen-Link bewerten
     AnalyzeUrl(String),
+    /// Preise einer Anzeige sofort abfragen (force = auch vorhandene Werte neu holen)
+    RefreshAd { id: String, force: bool },
     Settings(Settings),
     ClearCache,
     Shutdown,
@@ -121,6 +123,7 @@ impl State {
         while let Ok(cmd) = self.cmds.try_recv() {
             match cmd {
                 Cmd::AnalyzeUrl(u) => self.analyze_url(&u),
+                Cmd::RefreshAd { id, force } => self.refresh_ad(&id, force),
                 Cmd::Stop => {
                     self.running = false;
                     self.abort.store(true, Ordering::SeqCst);
@@ -367,6 +370,11 @@ impl State {
             if self.stop_requested() || self.store.queue.is_empty() {
                 break;
             }
+            // Eine Anzeige braucht bis zu ~8 Preisabfragen; ohne genug Budget lieber warten, statt sie ohne Preise anzuzeigen
+            if self.market.budget_left() < 8 {
+                self.log(format!("Preisabfragen dieser Runde aufgebraucht – {} Anzeigen folgen in der nächsten Runde", self.store.queue.len()));
+                break;
+            }
             let it = self.store.queue[0].clone();
             self.status(format!("Lese Anzeige {}/{total}: {}", i + 1, it.title));
             match self.read_ad(&it, false) {
@@ -415,11 +423,15 @@ impl State {
             .iter()
             .filter(|a| a.gone_since.is_none() && (a.valuation.pending > 0 || a.valuation.stale > 0))
             .map(|a| a.id.clone())
-            .take(60)
             .collect();
+        let mut ids = ids;
+        // Anzeigen mit ganz fehlenden Preisen vor solchen mit nur veralteten
+        ids.sort_by_key(|id| self.store.ads.iter().find(|a| &a.id == id).map(|a| a.valuation.pending == 0).unwrap_or(true));
+        ids.truncate(80);
+        let reserve = self.market.budget_left() / 2;
         for id in ids {
             self.poll_commands();
-            if self.stop_requested() {
+            if self.stop_requested() || self.market.budget_left() <= reserve {
                 break;
             }
             let Some(mut rec) = self.store.ads.iter().find(|a| a.id == id).cloned() else { continue };
@@ -438,6 +450,27 @@ impl State {
         self.save();
     }
 
+    /// Preise einer einzelnen Anzeige mit Vorrang abfragen (ohne Rundenbudget).
+    fn refresh_ad(&mut self, id: &str, force: bool) {
+        let Some(mut rec) = self.store.ads.iter().find(|a| a.id == id).cloned() else { return };
+        self.status(format!("Preise abfragen: {}", rec.title));
+        if force {
+            let mut keys: Vec<String> = rec.extraction.parts.iter().filter_map(crate::market::query_for).map(|q| q.key).collect();
+            keys.extend(crate::market::estimate_queries(&rec.extraction, !self.settings.deal.exclude_psu_case_hdd).into_iter().map(|(_, _, q)| q.key));
+            self.market.invalidate(&keys);
+        }
+        self.market.set_priority(true);
+        if rec.travel.is_none() {
+            rec.travel = self.compute_travel(&rec);
+        }
+        self.evaluate_record(&mut rec, true, true);
+        self.market.set_priority(false);
+        self.store.upsert(rec.clone());
+        self.save();
+        self.emit(Event::Ad(Box::new(rec)));
+        self.status("Preise abgefragt");
+    }
+
     fn analyze_url(&mut self, input: &str) {
         let Some(url) = kleinanzeigen::normalize_ad_url(input) else {
             self.emit(Event::UrlError("Kein gültiger Kleinanzeigen-Link (erwartet z.B. https://www.kleinanzeigen.de/s-anzeige/…/1234567890-228-…)".into()));
@@ -445,9 +478,11 @@ impl State {
         };
         let id = kleinanzeigen::parse_ad_id(&url).unwrap_or_default();
         self.status(format!("Prüfe Link: {url}"));
-        self.market.reset_budget();
         let summary = AdSummary { id: id.clone(), url: url.clone(), ..Default::default() };
-        match self.read_ad(&summary, true) {
+        self.market.set_priority(true);
+        let result = self.read_ad(&summary, true);
+        self.market.set_priority(false);
+        match result {
             Ok(mut rec) => {
                 if let Some(old) = self.store.ads.iter().find(|a| a.id == id) {
                     rec.first_seen = old.first_seen.clone();
@@ -499,8 +534,9 @@ impl State {
         if !full {
             self.log(format!("{n} neue Anzeigen gefunden"));
         }
-        self.process_queue()?;
+        // Zuerst fehlende/veraltete Preise bereits gelesener Anzeigen, dann neue Anzeigen
         self.catch_up();
+        self.process_queue()?;
         Ok(())
     }
 
@@ -635,6 +671,11 @@ pub fn spawn(settings: Settings, dir: PathBuf, market: Arc<MarketService>, fetch
                 Some(Cmd::AnalyzeUrl(u)) => {
                     st.emit(Event::Busy(true));
                     st.analyze_url(&u);
+                    st.emit(Event::Busy(false));
+                }
+                Some(Cmd::RefreshAd { id, force }) => {
+                    st.emit(Event::Busy(true));
+                    st.refresh_ad(&id, force);
                     st.emit(Event::Busy(false));
                 }
                 Some(Cmd::Settings(s)) => {

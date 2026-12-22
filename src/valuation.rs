@@ -159,7 +159,7 @@ fn priced(market: &MarketService, category: Category, label: String, origin: Ori
     }
     match market.lookup(&q, allow_fetch) {
         Lookup::Pending => {
-            pv.source = "noch nicht abgefragt".into();
+            pv.source = "Preis wird noch abgefragt (Warteschlange)".into();
             (pv, true)
         }
         Lookup::Found(entry) => {

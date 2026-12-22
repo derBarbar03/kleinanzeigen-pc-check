@@ -65,6 +65,8 @@ struct App {
     log: Vec<String>,
     url_input: String,
     url_error: Option<String>,
+    /// Anzeigen, für die Preise schon mit Vorrang angefordert wurden
+    refresh_requested: std::collections::HashSet<String>,
     stats: Stats,
     // Text prüfen
     a_title: String,
@@ -106,6 +108,7 @@ impl App {
             log: Vec::new(),
             url_input: String::new(),
             url_error: None,
+            refresh_requested: Default::default(),
             stats: Stats::default(),
             a_title: String::new(),
             a_price: String::new(),
@@ -381,11 +384,30 @@ impl App {
             return;
         };
         let Some(a) = self.ads.iter().find(|a| a.id == id).cloned() else { return };
+        // Fehlende Preise sofort abfragen, sobald die Anzeige angesehen wird
+        if a.valuation.pending > 0 && self.refresh_requested.insert(a.id.clone()) {
+            let _ = self.worker.tx.send(Cmd::RefreshAd { id: a.id.clone(), force: false });
+        }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.heading(&a.title);
             ui.label(RichText::new(format!("{} · {} · gefunden {}", a.location, a.posted, a.first_seen)).weak());
-            if ui.button("Anzeige auf Kleinanzeigen öffnen ↗").clicked() {
-                let _ = open::that(&a.url);
+            ui.horizontal(|ui| {
+                if ui.button("Anzeige auf Kleinanzeigen öffnen ↗").clicked() {
+                    let _ = open::that(&a.url);
+                }
+                if ui.button("Preise neu abfragen").on_hover_text("Alle Teilepreise dieser Anzeige jetzt frisch bei Kleinanzeigen/eBay abfragen").clicked() {
+                    let _ = self.worker.tx.send(Cmd::RefreshAd { id: a.id.clone(), force: true });
+                    self.status = "Preise werden abgefragt …".into();
+                }
+            });
+            if a.valuation.pending > 0 {
+                ui.label(
+                    RichText::new(format!(
+                        "{} Preis(e) werden gerade abgefragt – die App fragt nacheinander mit Pausen ab, das dauert pro Teil einige Sekunden.",
+                        a.valuation.pending
+                    ))
+                    .color(AMBER),
+                );
             }
             if a.gone_since.is_some() {
                 ui.label(RichText::new("Nicht mehr online (verkauft oder gelöscht)").color(RED));
