@@ -1,104 +1,118 @@
-# Kleinanzeigen PC-Check
+# PC-Check – Kleinanzeigen PC-Bewertung
 
-Prüft alle paar Minuten neue Anzeigen in der Kategorie **PCs** im Umkreis von **Herrenberg**.
-Die App liest die Komponenten aus der Beschreibung, schätzt den aktuellen Gebrauchtwert jedes Teils
-und vergleicht die Summe mit dem Verkaufspreis. Gute Angebote landen im HTML-Report und auf Wunsch per Telegram auf dem Handy.
+Windows-Programm (Rust, eigene Oberfläche), das neue Anzeigen in der Kategorie **PCs** im Umkreis von **35 km um Herrenberg**
+überwacht. Es liest die verbauten Komponenten aus der Beschreibung, ermittelt für jedes Teil den aktuellen Marktwert und vergleicht die
+Summe mit dem Verkaufspreis. Die Teilepreise stammen **nur aus Kleinanzeigen und eBay**. Gibt es zu wenige Vergleichspreise, zeigt die App
+**„keine Daten“** an. Die App braucht keine KI: Die Erkennung läuft komplett über eigene Algorithmen.
 
-```
-cpu        Intel Core i5-10400F                         50 €  Markt (n=17)
-gpu        AMD Radeon RX 6600 XT                       252 €  Markt (n=22)
-ram        16 GB RAM DDR4                               73 €  Markt (n=19)
-storage    480 GB SSD                                   22 €  Formel 45 €/TB
-storage    2 TB HDD                                     24 €  Formel 12 €/TB
-mainboard  Mainboard B560                               50 €  Katalog (Chipsatz)
-psu        Netzteil 600 W                               35 €  Formel nach Watt
-case       Gehäuse/Kühler/Lüfter (Pauschale)            25 €  Annahme
-           Summe Teilewert                             531 €
-           Preis                                       499 €   Differenz +32 €, Faktor 1.06
-```
+## Start
 
-## Installation
+1. `pc-check.exe` herunterladen und starten. Eine Installation ist nicht nötig.
+2. **▶ Überwachung starten** drücken. Die App prüft dann alle 10 Minuten die neuesten Anzeigen (Standard: 2 Ergebnisseiten).
+3. Eine Anzeige in der Liste anklicken. Rechts stehen die erkannten Teile, ihr Wert, die Quelle und die Textstelle, aus der die
+   Erkennung stammt.
 
-Python 3.10 oder neuer.
+Einstellungen, gesehene Anzeigen und der Preis-Cache liegen in `%APPDATA%\PC-Check`.
 
-```bash
-python -m venv .venv
-.venv\Scripts\activate          # Windows
-source .venv/bin/activate       # Linux/macOS
-pip install -r requirements.txt
-cp config.example.yaml config.yaml   # Windows: copy config.example.yaml config.yaml
-```
+| Reiter | Inhalt |
+|---|---|
+| Anzeigen | Liste mit Preis, Teilewert, Differenz, Faktor und Status. Filter: Deals, Komplett-PCs. Sortierung: Ersparnis, Faktor, Preis |
+| Text prüfen | Beliebigen Anzeigentext einfügen und bewerten, zum Testen der Erkennung |
+| Einstellungen | Ort, Umkreis, Intervall, Preisquellen, Preisbasis, Deal-Schwellen, Telegram |
+| Protokoll | Was die App gerade tut |
 
-## Benutzung
+## So kommen die Preise zustande
 
-```bash
-python -m pcdeal once                 # ein Durchlauf, schreibt report.html
-python -m pcdeal run                  # Dauerbetrieb (Standard: alle 10 Minuten)
-python -m pcdeal serve --lan          # Report unter http://localhost:8080/ (mit --lan auch vom Handy im WLAN)
-python -m pcdeal report --reeval      # alle gespeicherten Anzeigen neu bewerten (z.B. nach Änderung der Preise)
-python -m pcdeal analyze --price 450 "i5-12400F, RTX 3060, 16GB DDR4, 1TB NVMe"   # Text offline testen
-```
+Für jedes erkannte Teil baut die App eine Suche (z.B. „rtx 3060“, „16gb ddr4“, „1tb nvme“, „b550 mainboard“, „netzteil 650w“):
 
-Beim ersten Lauf werden alle Anzeigen auf der ersten Ergebnisseite (ca. 25) bewertet, danach nur noch neue.
+- **Kleinanzeigen**: aktuelle Angebote bundesweit in *PC-Zubehör & Software*
+- **eBay**: verkaufte, gebrauchte Artikel, also tatsächlich gezahlte Preise
 
-## So wird bewertet
+Gezählt werden nur Treffer, deren Titel **genau dieses Teil** beschreibt. Aussortiert werden andere Modelle (RTX 3070 Ti bei Suche nach
+RTX 3070), Komplett-PCs, Bundles, Gesuche, Tauschangebote, Defekte und Zubehör wie Backplates. Der Wert ist der Median nach Entfernen von
+Ausreißern. Unter den Standard-Einstellungen gilt:
 
-1. **Erkennung:** Regeln für CPU (Intel Core/Ultra/Xeon, Ryzen, FX), GPU (GeForce, Radeon, Arc), RAM (Größe und DDR-Typ),
-   SSD/NVMe/HDD, Mainboard-Chipsatz und Netzteil (Watt, 80+ Gold). Erkannt werden auch Upgrade-Hinweise wie
-   "aufrüstbar bis RTX 4090", "ohne Grafikkarte", Gesuche, Tauschangebote, Defekte, Bundles und Apple/All-in-One-Geräte.
-2. **Marktwert (Standard, `market_lookup: true`):** Für CPU, GPU und RAM sucht die App bundesweit in
-   *PC-Zubehör & Software* nach genau diesem Teil. Sie nimmt nur Angebote, deren Titel genau diese eine Komponente nennt
-   (keine Komplett-PCs, Ti-Varianten, Bundles, Gesuche oder Defekte). Wert = Median × 0,9, weil Angebotspreise meist über den
-   Verkaufspreisen liegen. Der Faktor 0,9 ist eine Annahme. Die Ergebnisse werden 3 Tage zwischengespeichert.
-3. **Katalog (`data/prices.yaml`):** Rückfall, wenn zu wenige Angebote gefunden werden. Außerdem Formeln für SSD/HDD (€/TB),
-   Mainboard (nach Chipsatz) und Netzteil (nach Watt). **Die Katalogwerte sind Schätzungen ohne Quelle.** Bei Bedarf anpassen.
-4. **Annahmen bei Komplett-PCs:** Nicht genannte Teile, die verbaut sein müssen (Mainboard nach Sockel, Netzteil, Gehäuse/Kühler),
-   werden pauschal und niedrig angesetzt und im Report kursiv markiert (`assume_missing: false` schaltet das ab).
+- Es braucht mindestens 4 passende Treffer, sonst steht dort „keine Daten“.
+- Bei vorhandenen eBay-Verkaufspreisen haben diese Vorrang, sonst gelten die Kleinanzeigen-Angebote.
+- Zur Auswahl stehen auch: Kleinanzeigen bevorzugen, Mittelwert beider Quellen oder der jeweils niedrigere Wert.
 
-**Deal**, wenn der Teilewert mindestens `min_savings_eur` (100 €) **und** `min_ratio` (25 %) über dem Preis liegt.
-Gesuche, Tausch, Defekte und Apple/All-in-One-Geräte zählen nie als Deal. Nicht erkannte Teile erhöhen den Wert nicht.
-Der Teilewert ist bei unvollständigen Beschreibungen also eher eine Untergrenze.
+**Fehlende Komponenten** werden trotzdem berechnet:
 
-## Telegram-Benachrichtigung
+- Teile mit ungenauer Angabe („i5 8. Gen“) werden über ein typisches Modell der Generation bewertet (i5-8500). Die App markiert das.
+- Muss ein Teil in einem Komplett-PC stecken, steht aber nicht in der Anzeige (Mainboard, Netzteil, Gehäuse), setzt die App einen
+  Marktwert an: Mainboard als Durchschnitt aller Boards für den Sockel der CPU, Netzteil mit typischer Leistung für die Grafikkarte,
+  Gehäuse als Durchschnitt einfacher Gehäuse. Diese Werte sind kursiv als „nicht genannt“ gekennzeichnet und abschaltbar.
+- Fehlen RAM oder SSD, steht „Nicht angegeben“ beim Hinweis. Der Teilewert ist dann eine Untergrenze („≥ 450 €“).
 
-1. In Telegram `@BotFather` anschreiben, `/newbot`, Token kopieren.
-2. Dem eigenen Bot eine Nachricht schicken, dann `https://api.telegram.org/bot<TOKEN>/getUpdates` öffnen und `chat.id` ablesen.
-3. In `config.yaml` unter `notify.telegram` eintragen (oder als Umgebungsvariablen `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`)
-   und `enabled: true` setzen.
+**Deal** (Standard): Teilewert mindestens 100 € **und** 25 % über dem Preis. Gesuche, Tauschangebote, mögliche Defekte, Komplettgeräte
+(Apple, All-in-One, Laptop, Mini-PC mit Mobil-CPU) und Sammelanzeigen zählen nie als Deal.
 
-## Optional: Erkennung mit Claude
+## Erkennung ohne KI
 
-Frei formulierte Beschreibungen ("i5 der 8. Gen", "Speicher: 2x 1 TB") erkennt Claude zuverlässiger als die Regeln.
-Claude liest nur die Komponenten aus, die Preise kommen weiter aus Marktabfrage und Katalog.
+Die Beschreibung wird normalisiert und in Segmente zerlegt (Zeilen, Aufzählungen, `|`). Feld-Labels wie „CPU:“, „Grafikkarte“,
+„Arbeitsspeicher:“ oder „Netzteil“ erkennt die App, auch wenn der Wert erst in der nächsten Zeile steht. Danach laufen eigene Erkenner je
+Kategorie:
 
-```bash
-pip install "anthropic>=2.25"
-ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
-```
+- **CPU**: Intel Core i3–i9 aller Generationen (Desktop und Mobil, z.B. 1135G7), Core Ultra, N100, Pentium/Celeron, Xeon, Core 2,
+  AMD Ryzen (auch Pro, X3D, Mobil, Threadripper, Ryzen AI), Athlon, FX, A-Serie, Phenom sowie Angaben wie „i5 der 8. Generation“
+- **Grafikkarte**: GeForce GT/GTX/RTX inkl. Ti/Super, Titan, Quadro, RTX A/T, Radeon RX/Vega/VII/R9/HD/Pro, Intel Arc. Dazu der
+  VRAM, auch wenn er vor dem Namen steht („16GB Gigabyte RTX 5080“). Ohne Präfix („Palit 3070 GamingPro“) zählt eine Nummer nur mit
+  Boardpartner- oder Grafik-Kontext.
+- **RAM**: Größe, Module (2x8 GB), DDR-Typ, Takt, SO-DIMM. Fehlt der Typ, leitet die App ihn aus Takt oder Plattform ab
+  (z.B. AM5 → DDR5). Angaben wie „erweiterbar auf 64 GB“ werden ignoriert.
+- **Speicher**: NVMe/M.2, SATA-SSD, HDD über die nächstgelegenen Schlüsselwörter und bekannte Modelle (970 Evo, SN850X, MX500,
+  Barracuda …). Mehrfachangaben („2x 1 TB“, „jeweils“), Teilmengen („davon“) und Summen („insgesamt“) werden erkannt.
+- **Mainboard** (Chipsatz/Sockel), **Netzteil** (Watt, 80+, Serien wie RM750x), **Gehäuse** und **CPU-Kühler** (bekannte Modelle)
 
-Danach in `config.yaml` `llm.enabled: true` setzen. Standardmodell ist `claude-opus-5-6` (setzt 30 Tage Datenaufbewahrung
-bei Anthropic voraus, sonst `claude-opus-5-5` eintragen). Lehnt das Modell eine Anfrage ab, springt automatisch ein anderes Modell
-ein (serverseitige `fallbacks`). Grobe Kostenschätzung: etwa 1–3 Cent pro Anzeige. Schlägt die Anfrage fehl, nutzt die App die Regeln.
-`report --reeval` übernimmt bereits per KI erkannte Anzeigen, ohne die API erneut aufzurufen.
+Kontextregeln verwerfen Teile, die nicht verkauft werden: „aufrüstbar bis RTX 4090“, „Netzteil reicht für …“, „statt“, „früher“,
+„gegen Aufpreis“, Options- und Upgrade-Blöcke sowie „ohne Grafikkarte“ oder „RAM fehlt“. „Defekt“ zählt nur bei eindeutigen
+Formulierungen („startet nicht“, „kein Bild“). Haftungsausschlüsse, „ideal für Bastler“ und behobene Probleme zählen nicht.
 
-## Dauerbetrieb
-
-- **Windows:** Aufgabenplanung → Aufgabe bei Anmeldung: `C:\pfad\.venv\Scripts\python.exe -m pcdeal run`,
-  "Starten in" = Projektordner.
-- **Linux/Raspberry Pi:** z.B. `screen`/`tmux` oder ein systemd-Dienst mit `ExecStart=/pfad/.venv/bin/python -m pcdeal run`
-  und `WorkingDirectory=/pfad`.
+Die Regeln sind an 101 echten Anzeigen aus dem 35-km-Umkreis abgeglichen. In den 64 Komplett-PCs fand die App die CPU in 63
+Anzeigen, den RAM in 62 und den Speicher in 57. Die übrigen Anzeigen enthalten entweder keine technischen Angaben oder sind Komplettgeräte.
 
 ## Grenzen
 
-- Die Kleinanzeigen-AGB untersagen automatisierte Abrufe. Die App ist nur für den privaten Gebrauch gedacht und arbeitet mit
-  Pausen (3–7 s pro Seite, 10 min pro Runde, max. 6 Marktabfragen pro Runde). Bei Sperren (403/Captcha) verlängert sie die
-  Wartezeit automatisch. Eine IP-Sperre ist trotzdem möglich.
-- Ändert Kleinanzeigen das HTML-Layout, muss `pcdeal/scraper.py` angepasst werden. Zuletzt geprüft am 22.12.2026.
-- Ohne Modellnummer ("i7 CPU", "Lenovo PC") kann die App nichts bewerten. Solche Anzeigen bekommen einen Hinweis im Report.
+- **eBay** sperrt automatisierte Abrufe teilweise (HTTP 403). In diesem Fall pausiert die App eBay bis zum nächsten Start und arbeitet
+  nur mit Kleinanzeigen. Die Detailansicht zeigt das als „eBay blockiert den Zugriff“ an.
+- Die AGB von Kleinanzeigen und eBay untersagen automatisierte Abrufe. Die App ist nur für den privaten Gebrauch gedacht. Sie wartet
+  3–7 Sekunden zwischen Seitenabrufen, macht höchstens 40 Preisabfragen pro Runde und merkt sich Preise 3 Tage. Bei Sperren verlängert
+  sie die Wartezeit. Eine IP-Sperre ist trotzdem möglich.
+- Ändert Kleinanzeigen das Seitenlayout, muss `src/kleinanzeigen.rs` angepasst werden. Zuletzt geprüft am 22.12.2026.
+- Kleinanzeigen-Werte sind Angebotspreise. Tatsächliche Verkaufspreise liegen oft darunter.
+- Startet die Oberfläche nicht (alte Grafiktreiber), versucht die App automatisch OpenGL. Erzwingen lässt sich das mit der
+  Umgebungsvariable `PC_CHECK_RENDERER=glow`.
 
-## Tests
+## Selbst bauen
 
 ```bash
-pip install pytest
-python -m pytest
+cargo build --release
 ```
+
+Cross-Compile für Windows unter Linux (MinGW):
+
+```bash
+rustup target add x86_64-pc-windows-gnu
+```
+```bash
+cargo build --release --target x86_64-pc-windows-gnu --bin pc-check
+```
+
+Tests und Kommandozeilen-Werkzeug:
+
+```bash
+cargo test
+```
+```bash
+echo "CPU: Ryzen 5 5600X, RTX 3070, 16GB DDR4, 1TB NVMe" | cargo run --bin pccheck-cli -- analyze "Gaming PC"
+```
+
+| Pfad | Inhalt |
+|---|---|
+| `src/text.rs` | Normalisierung, Segmente, Feld-Labels, Kontextregeln |
+| `src/extract/` | Erkenner je Kategorie und Zusammenführung |
+| `src/market.rs` | Suchanfragen, Titelprüfung, Median, Cache |
+| `src/kleinanzeigen.rs`, `src/ebay.rs` | Seiten lesen |
+| `src/valuation.rs` | Teilewert, Schätzung fehlender Teile, Deal |
+| `src/monitor.rs` | Hintergrund-Überwachung, Telegram |
+| `src/main.rs` | Oberfläche (egui) |

@@ -1,0 +1,95 @@
+//! Kommandozeilen-Werkzeug zum Testen: Erkennung auf Text/Korpus, Marktabfragen, ein Durchlauf.
+use pc_check::extract::extract;
+use std::io::Read;
+
+fn print_extraction(title: &str, desc: &str) {
+    let e = extract(title, desc);
+    for p in &e.parts {
+        println!("    {:<9} {:<55} [{}]  « {} »", p.category.short(), p.label, p.key, p.evidence.chars().take(70).collect::<String>());
+    }
+    let f = &e.flags;
+    let mut fl = vec![];
+    if f.complete_pc { fl.push("komplett".to_string()); }
+    if f.bundle { fl.push("bundle".into()); }
+    if f.wanted { fl.push("GESUCH".into()); }
+    if f.trade { fl.push("TAUSCH".into()); }
+    if f.defect { fl.push(format!("DEFEKT? ({})", f.defect_hint.clone().unwrap_or_default())); }
+    if f.integrated { fl.push(format!("integriert: {}", f.integrated_reason.clone().unwrap_or_default())); }
+    if f.multi { fl.push("mehrere".into()); }
+    if f.igpu { fl.push("iGPU".into()); }
+    if !f.absent.is_empty() { fl.push(format!("ohne {:?}", f.absent)); }
+    if !f.extras.is_empty() { fl.push(format!("extras {:?}", f.extras)); }
+    println!("    -> {}", fl.join(" | "));
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(|s| s.as_str()) {
+        Some("analyze") => {
+            let title = args.get(2).cloned().unwrap_or_default();
+            let mut desc = String::new();
+            std::io::stdin().read_to_string(&mut desc).unwrap();
+            print_extraction(&title, &desc);
+        }
+        Some("corpus") => {
+            let raw = std::fs::read_to_string(&args[2]).expect("Datei");
+            let ads: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
+            let filter = args.get(3).cloned();
+            for a in ads {
+                let id = a["id"].as_str().unwrap_or("");
+                if let Some(f) = &filter { if f != id { continue; } }
+                let title = a["title"].as_str().unwrap_or("");
+                println!("== {} | {} | {}", id, title, a["price"].as_str().unwrap_or(""));
+                print_extraction(title, a["description"].as_str().unwrap_or(""));
+            }
+        }
+        Some("value") => {
+            // value <ads.json> <id> [cache.json]
+            let raw = std::fs::read_to_string(&args[2]).expect("Datei");
+            let ads: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
+            let fetcher = std::sync::Arc::new(pc_check::net::Fetcher::new((2.5, 4.5)));
+            let mut ms = pc_check::market::MarketSettings::default();
+            ms.use_ebay = std::env::var("NO_EBAY").is_err();
+            let market = pc_check::market::MarketService::new(fetcher, ms, args.get(4).map(std::path::PathBuf::from));
+            let deal = pc_check::valuation::DealSettings { min_savings_eur: 100.0, min_ratio: 1.25, estimate_missing: true };
+            for a in ads.iter().filter(|a| a["id"].as_str() == Some(args[3].as_str()) || args[3] == "all") {
+                let title = a["title"].as_str().unwrap_or("");
+                let (price, vb) = pc_check::kleinanzeigen::parse_price(a["price"].as_str().unwrap_or(""));
+                let e = extract(title, a["description"].as_str().unwrap_or(""));
+                let v = pc_check::valuation::evaluate(&e, price, vb, &market, &deal, true);
+                println!("== {title} | Preis {:?}", price);
+                for p in &v.parts {
+                    println!("  {:?} {:<52} {:>8}  {}  [{}]", p.origin, p.label, p.value.map(|x| format!("{x:.0} €")).unwrap_or("–".into()), p.source, p.query.clone().unwrap_or_default());
+                    if !p.detail.is_empty() { println!("        {}", p.detail); }
+                    if let Some(n) = &p.note { println!("        Hinweis: {n}"); }
+                }
+                println!("  Summe {:.0} € (genannt {:.0} + geschätzt {:.0}), Differenz {:?}, Faktor {:?}, Deal {}", v.total, v.total_listed, v.total_estimated, v.diff, v.ratio, v.is_deal);
+                for w in &v.warnings { println!("  ! {w}"); }
+            }
+        }
+        Some("once") => {
+            // Ein Überwachungsdurchlauf ohne Oberfläche (Datenordner: PC_CHECK_DIR oder Standard)
+            let dir = pc_check::store::data_dir();
+            let mut s = pc_check::store::Settings::load(&dir);
+            if let Some(n) = args.get(2).and_then(|x| x.parse().ok()) { s.max_new_per_cycle = n; }
+            if let Some(p) = args.get(3).and_then(|x| x.parse().ok()) { s.pages = p; }
+            s.save(&dir);
+            let fetcher = std::sync::Arc::new(pc_check::net::Fetcher::new((s.delay_min, s.delay_max)));
+            let market = std::sync::Arc::new(pc_check::market::MarketService::new(fetcher.clone(), s.market.clone(), Some(dir.join("market_cache.json"))));
+            let w = pc_check::monitor::spawn(s, dir, market, fetcher, std::sync::Arc::new(|| {}));
+            w.tx.send(pc_check::monitor::Cmd::CheckNow).unwrap();
+            let mut started = false;
+            loop {
+                match w.rx.recv() {
+                    Ok(pc_check::monitor::Event::Log(l)) => println!("{l}"),
+                    Ok(pc_check::monitor::Event::Busy(b)) => { if b { started = true } else if started { break } }
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+            let _ = w.tx.send(pc_check::monitor::Cmd::Shutdown);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        _ => eprintln!("Benutzung: pccheck-cli analyze <titel> < beschreibung | corpus <ads.json> [id]"),
+    }
+}
