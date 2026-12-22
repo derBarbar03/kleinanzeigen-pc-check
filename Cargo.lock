@@ -2619,6 +2619,7 @@ dependencies = [
  "dirs",
  "eframe",
  "egui_extras",
+ "flate2",
  "open",
  "regex",
  "scraper",

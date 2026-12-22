@@ -118,6 +118,7 @@ impl StorageKind {
 
 /// Strukturierte Eigenschaften eines erkannten Teils (je nach Kategorie befüllt).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Attrs {
     pub brand: Option<String>,
     pub family: Option<String>,
@@ -165,6 +166,7 @@ impl Part {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Flags {
     pub wanted: bool,
     pub trade: bool,
@@ -183,6 +185,7 @@ pub struct Flags {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Extraction {
     pub parts: Vec<Part>,
     pub flags: Flags,

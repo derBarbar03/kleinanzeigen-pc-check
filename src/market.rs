@@ -50,7 +50,8 @@ pub struct Stats {
     pub n: usize,
     pub low: f64,
     pub high: f64,
-    /// einige Beispieltreffer (Titel, Preis) zur Nachvollziehbarkeit
+    /// einige Beispieltreffer (Titel, Preis) – nicht gespeichert, um Platz zu sparen
+    #[serde(skip)]
     pub examples: Vec<(String, f64)>,
 }
 
@@ -67,6 +68,9 @@ pub struct Entry {
     #[serde(default)]
     pub ebay_used: bool,
     pub fetched: i64,
+    /// älter als die eingestellte Merkdauer – wird bei Gelegenheit aufgefrischt
+    #[serde(skip)]
+    pub stale: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -409,6 +413,8 @@ pub struct MarketService {
     cache: Mutex<HashMap<String, Entry>>,
     path: Option<PathBuf>,
     used: AtomicUsize,
+    /// ungespeicherte Änderungen (gespeichert wird gesammelt, nicht nach jeder Abfrage)
+    dirty: std::sync::atomic::AtomicBool,
     /// gesetzt, wenn eine Quelle uns blockiert – dann pausiert die Quelle bis zum nächsten Start
     pub ka_blocked: Mutex<bool>,
     pub ebay_blocked: Mutex<bool>,
@@ -420,10 +426,14 @@ fn now() -> i64 {
 
 impl MarketService {
     pub fn new(fetcher: Arc<Fetcher>, settings: MarketSettings, path: Option<PathBuf>) -> MarketService {
+        // gzip-komprimiert; ältere Versionen speicherten unkomprimiert als .json
         let cache = path
             .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str(&s).ok())
+            .and_then(|p| {
+                crate::store::load_gz::<HashMap<String, Entry>>(p).or_else(|| {
+                    std::fs::read_to_string(p.with_extension("")).ok().and_then(|s| serde_json::from_str(&s).ok())
+                })
+            })
             .unwrap_or_default();
         MarketService {
             fetcher,
@@ -431,8 +441,16 @@ impl MarketService {
             cache: Mutex::new(cache),
             path,
             used: AtomicUsize::new(0),
+            dirty: std::sync::atomic::AtomicBool::new(false),
             ka_blocked: Mutex::new(false),
             ebay_blocked: Mutex::new(false),
+        }
+    }
+
+    /// Speichert den Cache, falls sich etwas geändert hat.
+    pub fn flush(&self) {
+        if self.dirty.swap(false, Ordering::SeqCst) {
+            self.save();
         }
     }
 
@@ -454,37 +472,47 @@ impl MarketService {
         self.cache.lock().unwrap().len()
     }
 
-    fn save(&self) {
+    pub fn save(&self) {
         if let Some(p) = &self.path {
-            let data = serde_json::to_string(&*self.cache.lock().unwrap()).unwrap_or_default();
-            let tmp = p.with_extension("tmp");
-            if std::fs::write(&tmp, data).is_ok() {
-                let _ = std::fs::rename(&tmp, p);
+            crate::store::save_gz(p, &*self.cache.lock().unwrap());
+            let legacy = p.with_extension("");
+            if legacy.exists() && legacy != *p {
+                let _ = std::fs::remove_file(legacy);
             }
         }
     }
 
+    pub fn file_size(&self) -> u64 {
+        self.path.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0)
+    }
+
+    /// Eintrag aus dem Cache; `stale` gesetzt, wenn er älter als die Merkdauer ist.
     pub fn cached(&self, q: &Query) -> Option<Entry> {
         let s = self.settings.lock().unwrap().clone();
         let c = self.cache.lock().unwrap();
-        let e = c.get(&q.key)?;
+        let mut e = c.get(&q.key)?.clone();
         // Leere Ergebnisse und Einträge mit Abruffehlern (z.B. eBay-Sperre) nur einen Tag merken
         let short = (e.ka.is_none() && e.ebay.is_none()) || e.ka_error.is_some() || e.ebay_error.is_some();
         let ttl = if short { s.cache_days.min(1.0) } else { s.cache_days };
-        if (now() - e.fetched) as f64 > ttl * 86400.0 {
-            return None;
-        }
-        Some(e.clone())
+        e.stale = (now() - e.fetched) as f64 > ttl * 86400.0;
+        Some(e)
     }
 
     /// Wert aus dem Cache oder (wenn erlaubt und Budget übrig) frisch abfragen.
+    /// Veraltete Werte werden weiter benutzt, bis eine Abfrage sie ersetzt – beim Start muss also nichts neu laufen.
     pub fn lookup(&self, q: &Query, allow_fetch: bool) -> Lookup {
-        if let Some(e) = self.cached(q) {
-            return Lookup::Found(e);
+        let cached = self.cached(q);
+        if let Some(e) = &cached {
+            if !e.stale {
+                return Lookup::Found(e.clone());
+            }
         }
         let s = self.settings.lock().unwrap().clone();
         if !allow_fetch || self.used.fetch_add(1, Ordering::SeqCst) >= s.max_lookups_per_cycle {
-            return Lookup::Pending;
+            return match cached {
+                Some(e) => Lookup::Found(e),
+                None => Lookup::Pending,
+            };
         }
         let mut entry = Entry { fetched: now(), ..Default::default() };
         entry.ka_used = s.use_kleinanzeigen;
@@ -537,11 +565,15 @@ impl MarketService {
                 }
             }
         }
-        // Netzwerkfehler nicht als "keine Daten" speichern
+        // Netzwerkfehler nicht als "keine Daten" speichern; dann lieber den alten Wert behalten
         let failed = (entry.ka_error.is_some() || !s.use_kleinanzeigen) && (entry.ebay_error.is_some() || !s.use_ebay);
-        if !failed {
+        if failed {
+            if let Some(old) = cached {
+                return Lookup::Found(old);
+            }
+        } else {
             self.cache.lock().unwrap().insert(q.key.clone(), entry.clone());
-            self.save();
+            self.dirty.store(true, Ordering::SeqCst);
         }
         Lookup::Found(entry)
     }

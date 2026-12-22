@@ -1,9 +1,20 @@
-//! Einstellungen und gesehene Anzeigen als JSON im App-Datenordner (%APPDATA%\PC-Check unter Windows).
+//! Einstellungen und gespeicherte Anzeigen im App-Datenordner (%APPDATA%\PC-Check unter Windows).
+//!
+//! Platzsparend: Gespeichert werden nur die Rohdaten der Anzeigen (Titel, Preis, Ort, Beschreibung, Koordinaten, Fahrt),
+//! gzip-komprimiert. Erkennung und Bewertung werden beim Laden aus dem Text und dem gespeicherten Preis-Cache neu
+//! berechnet – ohne Netzabruf und immer mit den aktuellen Algorithmen.
 
+use crate::kleinanzeigen::AdSummary;
 use crate::market::MarketSettings;
 use crate::model::Extraction;
+use crate::travel::{Travel, TravelSettings};
 use crate::valuation::{DealSettings, Valuation};
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 pub fn data_dir() -> PathBuf {
@@ -18,11 +29,33 @@ pub fn data_dir() -> PathBuf {
     d
 }
 
-fn write_atomic(path: &Path, data: &str) {
+fn write_atomic(path: &Path, data: &[u8]) {
     let tmp = path.with_extension("tmp");
     if std::fs::write(&tmp, data).is_ok() {
         let _ = std::fs::rename(&tmp, path);
     }
+}
+
+/// Als gzip-komprimiertes JSON speichern.
+pub fn save_gz<T: Serialize>(path: &Path, value: &T) {
+    let json = serde_json::to_vec(value).unwrap_or_default();
+    let mut enc = GzEncoder::new(Vec::new(), flate2::Compression::best());
+    if enc.write_all(&json).is_ok() {
+        if let Ok(bytes) = enc.finish() {
+            write_atomic(path, &bytes);
+        }
+    }
+}
+
+pub fn load_gz<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    let raw = std::fs::read(path).ok()?;
+    let mut s = String::new();
+    GzDecoder::new(&raw[..]).read_to_string(&mut s).ok()?;
+    serde_json::from_str(&s).ok()
+}
+
+pub fn now_ts() -> i64 {
+    chrono::Utc::now().timestamp()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -32,13 +65,19 @@ pub struct Settings {
     pub radius_km: u32,
     pub category_slug: String,
     pub category_id: u32,
+    /// Seiten, die eine normale Runde höchstens prüft (sie hört früher auf, wenn nur noch bekannte Anzeigen kommen)
     pub pages: u32,
     pub interval_min: u32,
     pub delay_min: f64,
     pub delay_max: f64,
     pub max_new_per_cycle: usize,
+    /// Alle Ergebnisseiten durchsuchen, wenn der letzte Komplett-Durchlauf so lange her ist
+    pub full_scan_hours: u32,
+    /// Anzeigen löschen, die so viele Tage nicht mehr online sind
+    pub keep_gone_days: u32,
     pub deal: DealSettings,
     pub market: MarketSettings,
+    pub travel: TravelSettings,
     pub telegram_enabled: bool,
     pub telegram_token: String,
     pub telegram_chat: String,
@@ -52,13 +91,16 @@ impl Default for Settings {
             radius_km: 35,
             category_slug: "s-pcs".into(),
             category_id: 228,
-            pages: 2,
+            pages: 5,
             interval_min: 10,
             delay_min: 3.0,
             delay_max: 7.0,
-            max_new_per_cycle: 40,
+            max_new_per_cycle: 60,
+            full_scan_hours: 24,
+            keep_gone_days: 14,
             deal: DealSettings::default(),
             market: MarketSettings::default(),
+            travel: TravelSettings::default(),
             telegram_enabled: false,
             telegram_token: String::new(),
             telegram_chat: String::new(),
@@ -72,53 +114,170 @@ impl Settings {
         std::fs::read_to_string(dir.join("settings.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
     }
     pub fn save(&self, dir: &Path) {
-        write_atomic(&dir.join("settings.json"), &serde_json::to_string_pretty(self).unwrap_or_default());
+        write_atomic(&dir.join("settings.json"), serde_json::to_string_pretty(self).unwrap_or_default().as_bytes());
     }
 }
 
+/// Eine Anzeige. Felder mit `skip_serializing` werden nicht gespeichert, sondern beim Laden neu berechnet.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AdRecord {
     pub id: String,
     pub url: String,
     pub title: String,
     pub price_text: String,
-    pub price: Option<f64>,
-    pub negotiable: bool,
     pub location: String,
     pub posted: String,
     pub description: String,
     pub first_seen: String,
-    pub extraction: Extraction,
-    pub valuation: Valuation,
+    /// Einstellzeitpunkt (Unix-Zeit, aus "Heute, 15:20" / "Gestern" / Datum abgeleitet) zum Sortieren
+    pub posted_ts: i64,
+    /// zuletzt in den Suchergebnissen gesehen (Unix-Zeit)
+    pub last_seen: i64,
+    /// seit wann nicht mehr in den Suchergebnissen (verkauft/gelöscht)
+    pub gone_since: Option<i64>,
+    /// per Link hinzugefügt (wird nicht als "nicht mehr online" markiert)
+    pub manual: bool,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub travel: Option<Travel>,
     pub notified: bool,
+    #[serde(skip_serializing)]
+    pub price: Option<f64>,
+    #[serde(skip_serializing)]
+    pub negotiable: bool,
+    #[serde(skip_serializing)]
+    pub extraction: Extraction,
+    #[serde(skip_serializing)]
+    pub valuation: Valuation,
+}
+
+/// "Heute, 15:20" / "Gestern, 22:41" / "21.12.2026" in Unix-Zeit (Bezug: `reference`, sonst jetzt).
+pub fn posted_ts(posted: &str, reference: Option<&str>) -> i64 {
+    use chrono::{Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+    let base: NaiveDate = reference
+        .and_then(|r| NaiveDateTime::parse_from_str(r, "%Y-%m-%d %H:%M").ok())
+        .map(|d| d.date())
+        .unwrap_or_else(|| Local::now().date_naive());
+    let p = posted.trim();
+    let time_of = |s: &str| s.split(',').nth(1).and_then(|t| NaiveTime::parse_from_str(t.trim(), "%H:%M").ok()).unwrap_or(NaiveTime::from_hms_opt(12, 0, 0).unwrap());
+    let dt = if p.starts_with("Heute") {
+        base.and_time(time_of(p))
+    } else if p.starts_with("Gestern") {
+        (base - Duration::days(1)).and_time(time_of(p))
+    } else if let Ok(d) = NaiveDate::parse_from_str(p, "%d.%m.%Y") {
+        d.and_time(NaiveTime::from_hms_opt(12, 0, 0).unwrap())
+    } else {
+        return 0;
+    };
+    Local.from_local_datetime(&dt).single().map(|d| d.timestamp()).unwrap_or(0)
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct StoreFile {
+    version: u32,
+    ads: Vec<AdRecord>,
+    queue: Vec<AdSummary>,
+    last_full_scan: i64,
+    home: Option<(f64, f64)>,
+    routes: HashMap<String, Travel>,
 }
 
 pub struct Store {
     path: PathBuf,
     pub ads: Vec<AdRecord>,
+    /// gefundene, aber noch nicht gelesene Anzeigen
+    pub queue: Vec<AdSummary>,
+    pub last_full_scan: i64,
+    /// Mittelpunkt des Suchorts
+    pub home: Option<(f64, f64)>,
+    pub routes: HashMap<String, Travel>,
 }
 
 impl Store {
     pub fn load(dir: &Path) -> Store {
-        let path = dir.join("ads.json");
-        let ads = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        Store { path, ads }
+        let path = dir.join("ads.json.gz");
+        let file: StoreFile = match load_gz(&path) {
+            Some(f) => f,
+            None => {
+                // ältere Versionen: unkomprimierte Liste in ads.json
+                let ads: Vec<AdRecord> = std::fs::read_to_string(dir.join("ads.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+                StoreFile { ads, ..Default::default() }
+            }
+        };
+        Store { path, ads: file.ads, queue: file.queue, last_full_scan: file.last_full_scan, home: file.home, routes: file.routes }
     }
 
     pub fn save(&self) {
-        write_atomic(&self.path, &serde_json::to_string(&self.ads).unwrap_or_default());
+        let file = StoreFile {
+            version: 3,
+            ads: self.ads.clone(),
+            queue: self.queue.clone(),
+            last_full_scan: self.last_full_scan,
+            home: self.home,
+            routes: self.routes.clone(),
+        };
+        save_gz(&self.path, &file);
+        // alte unkomprimierte Datei nach erfolgreicher Umstellung entfernen
+        let legacy = self.path.with_file_name("ads.json");
+        if legacy.exists() && self.path.exists() {
+            let _ = std::fs::remove_file(legacy);
+        }
+    }
+
+    pub fn file_size(&self) -> u64 {
+        std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0)
     }
 
     pub fn seen(&self, id: &str) -> bool {
         self.ads.iter().any(|a| a.id == id)
     }
 
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut AdRecord> {
+        self.ads.iter_mut().find(|a| a.id == id)
+    }
+
     pub fn upsert(&mut self, ad: AdRecord) {
+        self.queue.retain(|q| q.id != ad.id);
         if let Some(i) = self.ads.iter().position(|a| a.id == ad.id) {
             self.ads[i] = ad;
         } else {
             self.ads.insert(0, ad);
-            self.ads.truncate(3000);
         }
+    }
+
+    /// Anzeigen löschen, die länger als `days` nicht mehr online sind.
+    pub fn prune_gone(&mut self, days: u32) -> usize {
+        let limit = now_ts() - days as i64 * 86400;
+        let before = self.ads.len();
+        self.ads.retain(|a| a.gone_since.map(|g| g > limit).unwrap_or(true));
+        before - self.ads.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_roundtrip_and_legacy() {
+        let dir = std::env::temp_dir().join(format!("pccheck-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        // Altformat mit Bewertung im Klartext
+        std::fs::write(dir.join("ads.json"), r#"[{"id":"1","url":"u","title":"PC","price_text":"100 €","location":"x","posted":"","description":"Ryzen 5 3600","first_seen":"","extraction":{"parts":[],"flags":{}},"valuation":{"worst":5.0},"notified":false}]"#).unwrap();
+        let mut st = Store::load(&dir);
+        assert_eq!(st.ads.len(), 1);
+        st.ads[0].valuation.worst = 123.0;
+        st.queue.push(AdSummary { id: "2".into(), ..Default::default() });
+        st.save();
+        assert!(!dir.join("ads.json").exists());
+        let raw = String::from_utf8_lossy(&std::fs::read(dir.join("ads.json.gz")).unwrap()).to_string();
+        assert!(!raw.contains("Ryzen"), "Datei muss komprimiert sein");
+        let st2 = Store::load(&dir);
+        assert_eq!((st2.ads.len(), st2.queue.len()), (1, 1));
+        // Bewertung wird nicht gespeichert, sondern beim Laden neu berechnet
+        assert_eq!(st2.ads[0].valuation.worst, 0.0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

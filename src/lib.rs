@@ -6,6 +6,7 @@ pub mod market;
 pub mod model;
 pub mod net;
 pub mod text;
+pub mod travel;
 pub mod valuation;
 pub mod monitor;
 pub mod store;

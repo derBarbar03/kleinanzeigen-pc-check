@@ -8,6 +8,7 @@ chrono = "0.4.46"
 dirs = "7.0.0"
 eframe = { version = "0.38.1", features = ["glow"] }
 egui_extras = "0.38.1"
+flate2 = "1.1.11"
 open = "5.4.5"
 regex = "1.13.2"
 scraper = "0.29.0"

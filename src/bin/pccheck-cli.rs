@@ -77,14 +77,44 @@ fn main() {
             if let Some(p) = args.get(3).and_then(|x| x.parse().ok()) { s.pages = p; }
             s.save(&dir);
             let fetcher = std::sync::Arc::new(pc_check::net::Fetcher::new((s.delay_min, s.delay_max)));
-            let market = std::sync::Arc::new(pc_check::market::MarketService::new(fetcher.clone(), s.market.clone(), Some(dir.join("market_cache.json"))));
+            let market = std::sync::Arc::new(pc_check::market::MarketService::new(fetcher.clone(), s.market.clone(), Some(dir.join("market_cache.json.gz"))));
             let w = pc_check::monitor::spawn(s, dir, market, fetcher, std::sync::Arc::new(|| {}));
-            w.tx.send(pc_check::monitor::Cmd::CheckNow).unwrap();
+            let full = args.get(4).map(|x| x == "full").unwrap_or(false);
+            w.tx.send(if full { pc_check::monitor::Cmd::FullScan } else { pc_check::monitor::Cmd::CheckNow }).unwrap();
             let mut started = false;
             loop {
                 match w.rx.recv() {
                     Ok(pc_check::monitor::Event::Log(l)) => println!("{l}"),
                     Ok(pc_check::monitor::Event::Busy(b)) => { if b { started = true } else if started { break } }
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+            let _ = w.tx.send(pc_check::monitor::Cmd::Shutdown);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        Some("url") => {
+            // Einen Kleinanzeigen-Link so bewerten wie das Feld in der Oberfläche
+            let dir = pc_check::store::data_dir();
+            let s = pc_check::store::Settings::load(&dir);
+            let fetcher = std::sync::Arc::new(pc_check::net::Fetcher::new((s.delay_min, s.delay_max)));
+            let market = std::sync::Arc::new(pc_check::market::MarketService::new(fetcher.clone(), s.market.clone(), Some(dir.join("market_cache.json.gz"))));
+            let w = pc_check::monitor::spawn(s.clone(), dir, market, fetcher, std::sync::Arc::new(|| {}));
+            w.tx.send(pc_check::monitor::Cmd::AnalyzeUrl(args[2].clone())).unwrap();
+            let mut last: Option<pc_check::store::AdRecord> = None;
+            loop {
+                match w.rx.recv() {
+                    Ok(pc_check::monitor::Event::Log(l)) => println!("{l}"),
+                    Ok(pc_check::monitor::Event::Ad(a)) => last = Some(*a),
+                    Ok(pc_check::monitor::Event::UrlError(e)) => { println!("FEHLER: {e}"); break }
+                    Ok(pc_check::monitor::Event::Select(id)) => {
+                        if let Some(a) = last.as_ref().filter(|a| a.id == id) {
+                            println!("Ausgewählt: {} | {} | Worst Case {:.0} € | möglich {:.0} €", a.id, a.location, a.valuation.worst, a.valuation.possible);
+                            if let Some(t) = a.travel { println!("Fahrt: {:.1} km, {:.0} min (Routing: {}) | hin und zurück {:.2} €", t.km, t.minutes, t.routed, s.travel.round_trip_cost(&t)); }
+                            for p in &a.valuation.parts { println!("  {:?} {} = {:?} [{}]", p.origin, p.label, p.value, p.ka_url.clone().unwrap_or_default()); }
+                        }
+                        break;
+                    }
                     Ok(_) => {}
                     Err(_) => break,
                 }

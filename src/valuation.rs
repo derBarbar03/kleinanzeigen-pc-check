@@ -12,7 +12,7 @@ use crate::{ebay, kleinanzeigen};
 use serde::{Deserialize, Serialize};
 
 /// Bei Änderungen an der Bewertung erhöhen: gespeicherte Anzeigen werden dann beim Start neu berechnet.
-pub const VALUATION_VERSION: u32 = 2;
+pub const VALUATION_VERSION: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Origin {
@@ -42,6 +42,9 @@ pub struct PartValue {
     pub ka_url: Option<String>,
     #[serde(default)]
     pub ebay_url: Option<String>,
+    /// Preis älter als die Merkdauer (wird im Hintergrund aufgefrischt)
+    #[serde(default)]
+    pub stale: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -86,6 +89,8 @@ pub struct Valuation {
     pub no_data: usize,
     /// noch nicht abgefragt (kommt in der nächsten Runde)
     pub pending: usize,
+    /// Teile mit veralteten Preisen
+    pub stale: usize,
     pub missing: Vec<Category>,
     pub warnings: Vec<String>,
 }
@@ -135,7 +140,7 @@ fn classify(p: &Part, deal: &DealSettings) -> (Origin, Option<String>) {
 }
 
 fn priced(market: &MarketService, category: Category, label: String, origin: Origin, reason: Option<String>, evidence: String, q: Option<Query>, allow_fetch: bool) -> (PartValue, bool) {
-    let mut pv = PartValue { category, label, origin, value: None, source: String::new(), detail: String::new(), note: reason, evidence, query: None, ka_url: None, ebay_url: None };
+    let mut pv = PartValue { category, label, origin, value: None, source: String::new(), detail: String::new(), note: reason, evidence, query: None, ka_url: None, ebay_url: None, stale: false };
     let Some(q) = q else {
         pv.source = "keine Daten – Modell zu ungenau angegeben".into();
         return (pv, false);
@@ -159,6 +164,11 @@ fn priced(market: &MarketService, category: Category, label: String, origin: Ori
         }
         Lookup::Found(entry) => {
             pv.detail = describe(&entry);
+            pv.stale = entry.stale;
+            if entry.stale {
+                let days = ((chrono::Utc::now().timestamp() - entry.fetched) as f64 / 86400.0).round();
+                pv.detail = format!("{} · Stand vor {days:.0} Tagen, wird aufgefrischt", pv.detail);
+            }
             match market::choose(&entry, settings.basis) {
                 Some((v, src)) => {
                     pv.value = Some(v);
@@ -188,6 +198,7 @@ pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, market: &M
                 query: None,
                 ka_url: None,
                 ebay_url: None,
+                stale: false,
             });
             continue;
         }
@@ -197,6 +208,9 @@ pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, market: &M
         } else if pv.value.is_none() {
             v.no_data += 1;
         }
+        if pv.stale {
+            v.stale += 1;
+        }
         v.parts.push(pv);
     }
     if deal.estimate_missing {
@@ -204,6 +218,9 @@ pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, market: &M
             let (pv, pending) = priced(market, cat, label, Origin::Estimated, Some("Nicht in der Anzeige genannt".into()), String::new(), Some(q), allow_fetch);
             if pending {
                 v.pending += 1;
+            }
+            if pv.stale {
+                v.stale += 1;
             }
             v.parts.push(pv);
         }

@@ -28,6 +28,9 @@ pub struct AdDetail {
     pub location: String,
     pub date_text: String,
     pub details: Vec<(String, String)>,
+    /// ungefähre Lage des Angebots (aus den Seiten-Metadaten)
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
 }
 
 fn sel(s: &str) -> Selector {
@@ -72,9 +75,30 @@ pub fn parse_price(text: &str) -> (Option<f64>, bool) {
 }
 
 pub fn search_url(category_slug: &str, category_id: u32, location_id: &str, radius_km: u32, page: u32) -> String {
-    let page_part = if page > 1 { format!("seite:{page}/") } else { String::new() };
-    format!("{BASE}/{category_slug}/anzeige:angebote/{page_part}c{category_id}l{location_id}r{radius_km}")
+    search_url_price(category_slug, category_id, location_id, radius_km, page, None)
 }
+
+/// Suche mit optionalem Preisbereich (von, bis; bis = None für "ab").
+pub fn search_url_price(category_slug: &str, category_id: u32, location_id: &str, radius_km: u32, page: u32, price: Option<(u32, Option<u32>)>) -> String {
+    let page_part = if page > 1 { format!("seite:{page}/") } else { String::new() };
+    let price_part = match price {
+        Some((lo, Some(hi))) => format!("preis:{lo}:{hi}/"),
+        Some((lo, None)) => format!("preis:{lo}:/"),
+        None => String::new(),
+    };
+    format!("{BASE}/{category_slug}/anzeige:angebote/{price_part}{page_part}c{category_id}l{location_id}r{radius_km}")
+}
+
+/// Gesamtzahl der Treffer ("1 - 25 von 1.575").
+pub fn parse_total(html: &str) -> Option<usize> {
+    static TAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").unwrap());
+    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+\s*-\s*\d+\s+von\s+([\d.]+)").unwrap());
+    let text = TAGS.replace_all(html, " ");
+    RE.captures(&text).and_then(|c| c[1].replace('.', "").parse().ok())
+}
+
+/// Kleinanzeigen zeigt höchstens 50 Seiten à 25 Anzeigen.
+pub const MAX_RESULTS: usize = 1250;
 
 /// Bundesweite Suche in "PC-Zubehör & Software" (c225), nur Angebote.
 pub fn market_search_url(query: &str) -> String {
@@ -218,6 +242,8 @@ pub fn parse_ad_page(html: &str) -> AdDetail {
         details.push((key, val));
     }
     AdDetail {
+        lat: meta("og:latitude").parse().ok(),
+        lon: meta("og:longitude").parse().ok(),
         title,
         price_text: one("#viewad-price").map(text_of).unwrap_or_default(),
         description,
@@ -229,6 +255,41 @@ pub fn parse_ad_page(html: &str) -> AdDetail {
 
 pub fn fetch_search(fetcher: &Fetcher, url: &str) -> Result<Vec<AdSummary>, FetchError> {
     Ok(parse_search_results(&fetcher.get(url)?))
+}
+
+/// Mittelpunkt des Suchorts aus der Ergebnisseite ("lat":"48.5879","lon":"8.8793").
+pub fn parse_search_center(html: &str) -> Option<(f64, f64)> {
+    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""lat":"(\d{1,2}\.\d+)","lon":"(\d{1,3}\.\d+)""#).unwrap());
+    let c = RE.captures(html)?;
+    Some((c[1].parse().ok()?, c[2].parse().ok()?))
+}
+
+/// Anzeigen-ID aus einem Kleinanzeigen-Link ("…/s-anzeige/titel/3605798768-228-8209") oder einer reinen ID.
+pub fn parse_ad_id(input: &str) -> Option<String> {
+    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:/s-anzeige/[^/?#]*/|^\s*)(\d{8,12})(?:[-?#/]|\s*$)").unwrap());
+    let s = input.trim();
+    if s.starts_with("http") && !s.contains("kleinanzeigen.de") {
+        return None;
+    }
+    RE.captures(s).map(|c| c[1].to_string())
+}
+
+/// Link für eine Anzeige normalisieren (Tracking-Parameter entfernen).
+pub fn normalize_ad_url(input: &str) -> Option<String> {
+    let s = input.trim();
+    let id = parse_ad_id(s)?;
+    if s.contains("/s-anzeige/") {
+        let base = s.split(['?', '#']).next().unwrap_or(s);
+        let base = base.replace("http://", "https://").replace("https://kleinanzeigen.de", BASE).replace("https://m.kleinanzeigen.de", BASE);
+        return Some(if base.starts_with("http") { base } else { format!("https://{base}") });
+    }
+    Some(format!("{BASE}/s-anzeige/{id}"))
+}
+
+/// Entfernung aus der Ergebnisliste ("72184 Eutingen (16 km)" -> 16.0); Kleinanzeigen misst ab dem Suchort.
+pub fn list_km(location: &str) -> Option<f64> {
+    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\((?:ca\.\s*)?(\d{1,3})\s*km\)").unwrap());
+    RE.captures(location).and_then(|c| c[1].parse().ok())
 }
 
 #[cfg(test)]
@@ -271,6 +332,26 @@ mod tests {
     }
 
     #[test]
+    fn ids_and_center() {
+        assert_eq!(parse_ad_id("https://www.kleinanzeigen.de/s-anzeige/gaming-pc-rx-6600/3605798768-228-8209?utm=x").as_deref(), Some("3605798768"));
+        assert_eq!(parse_ad_id("3605798768").as_deref(), Some("3605798768"));
+        assert_eq!(parse_ad_id("https://www.ebay.de/itm/3605798768"), None);
+        assert_eq!(
+            normalize_ad_url("https://www.kleinanzeigen.de/s-anzeige/gaming-pc/3605798768-228-8209?utm_source=app").as_deref(),
+            Some("https://www.kleinanzeigen.de/s-anzeige/gaming-pc/3605798768-228-8209")
+        );
+        assert_eq!(parse_search_center(r#"x,"lat":"48.5879","lon":"8.8793","radius":"38.53""#), Some((48.5879, 8.8793)));
+        assert_eq!(list_km("72184 Eutingen (16 km)"), Some(16.0));
+        assert_eq!(list_km("70563 Vaihingen (ca. 20 km)"), Some(20.0));
+        assert_eq!(parse_total("<span>1 - 25</span> von <b>1.575</b> Ergebnissen"), Some(1575));
+        assert_eq!(
+            search_url_price("s-pcs", 228, "8097", 35, 2, Some((151, None))),
+            "https://www.kleinanzeigen.de/s-pcs/anzeige:angebote/preis:151:/seite:2/c228l8097r35"
+        );
+        assert!(search_url_price("s-pcs", 228, "8097", 35, 1, Some((0, Some(150)))).contains("/preis:0:150/c228"));
+    }
+
+    #[test]
     fn ad_page() {
         let html = include_str!("../tests/fixtures/ad.html");
         let ad = parse_ad_page(html);
@@ -279,5 +360,6 @@ mod tests {
         assert_eq!(ad.details, vec![("Art".to_string(), "PCs".to_string())]);
         assert_eq!(ad.date_text, "22.12.2026");
         assert_eq!(ad.price_text, "1.050 € VB");
+        assert_eq!((ad.lat, ad.lon), (Some(48.6851), Some(9.0118)));
     }
 }

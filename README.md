@@ -8,16 +8,24 @@ Summe mit dem Verkaufspreis. Die Teilepreise stammen **nur aus Kleinanzeigen und
 ## Start
 
 1. `pc-check.exe` herunterladen und starten. Eine Installation ist nicht nötig.
-2. **▶ Überwachung starten** drücken. Die App prüft dann alle 10 Minuten die neuesten Anzeigen (Standard: 2 Ergebnisseiten).
-3. Eine Anzeige in der Liste anklicken. Rechts stehen die erkannten Teile, ihr Wert, die Quelle und die Textstelle, aus der die
-   Erkennung stammt.
+2. **▶ Überwachung starten** drücken. Beim ersten Mal durchsucht die App **alle** Ergebnisseiten (Komplett-Durchlauf) und liest
+   die gefundenen Anzeigen nach und nach (60 pro Runde, danach geht es nach 1 Minute weiter). Danach prüft sie alle 10 Minuten nur
+   die neuesten Seiten, bis eine Seite keine neuen Anzeigen mehr enthält. Einmal am Tag läuft wieder ein Komplett-Durchlauf. Er
+   erkennt auch verkaufte oder gelöschte Anzeigen und markiert sie als „nicht mehr online“; nach 14 Tagen werden sie gelöscht.
+3. Eine Anzeige in der Liste anklicken. Rechts stehen die erkannten Teile, ihr Wert, die Quelle mit Links zur Suche, die Textstelle
+   der Erkennung sowie die **Fahrt** (Dauer, Strecke, Kosten für Hin- und Rückfahrt).
+4. Eine bestimmte Anzeige prüfen: den **Kleinanzeigen-Link oben ins Feld einfügen** und „Bewerten“ drücken (oder Enter). Das geht
+   auch während einer laufenden Runde und auch für Anzeigen außerhalb des Suchgebiets.
 
-Einstellungen, gesehene Anzeigen und der Preis-Cache liegen in `%APPDATA%\PC-Check`.
+Einstellungen, Anzeigen und Teilepreise liegen in `%APPDATA%\PC-Check`. Gespeichert wird **platzsparend** (gzip-komprimiert, nur
+Rohdaten der Anzeigen; Erkennung und Bewertung werden beim Laden neu berechnet). Beim Start sind alle Anzeigen und Preise sofort
+da, es muss nichts erneut abgerufen werden. Teilepreise, die älter als die Merkdauer (3 Tage) sind, bleiben in Gebrauch und werden
+im Hintergrund aufgefrischt. Die Einstellungen zeigen, wie viele Anzeigen und Preise gespeichert sind und wie groß die Dateien sind.
 
 | Reiter | Inhalt |
 |---|---|
 | Anzeigen | Liste mit Preis, Worst Case, möglichem Wert, Differenz (Worst Case minus Preis) und Status. Filter: Deals, mögliche Deals, Komplett-PCs |
-| Text prüfen | Beliebigen Anzeigentext einfügen und bewerten, zum Testen der Erkennung |
+| Text prüfen | Beliebigen Anzeigentext einfügen und bewerten, zum Testen der Erkennung (Links gehören ins Feld oben) |
 | Einstellungen | Ort, Umkreis, Intervall, Preisquellen, Preisbasis, Deal-Schwellen, Telegram |
 | Protokoll | Was die App gerade tut |
 
@@ -61,6 +69,17 @@ gefunden wurde. So lässt sich jeder Wert nachprüfen.
 „◇ möglicher Deal“. Gesuche, Tauschangebote, mögliche Defekte, Komplettgeräte (Apple, All-in-One, Laptop, Mini-PC mit Mobil-CPU) und
 Sammelanzeigen zählen nie als Deal.
 
+## Fahrt zum Angebot
+
+Jede Anzeigenseite enthält die ungefähre Lage des Angebots (Postleitzahl-Bereich). Startpunkt ist der Mittelpunkt des Suchorts
+(Herrenberg) oder ein eigener Startpunkt aus den Einstellungen.
+
+- **Strecke und Dauer** berechnet der freie Routingdienst OSRM auf Basis von OpenStreetMap (höchstens eine Anfrage pro Sekunde;
+  Ergebnisse werden gespeichert). Ist er nicht erreichbar, schätzt die App aus der Luftlinie (× 1,3, 60 km/h) und schreibt das dazu.
+- **Kosten** für Hin- und Rückfahrt = 2 × Strecke × Verbrauch × Spritpreis (Standard 7 l/100 km und 1,75 €/l, beides einstellbar,
+  optional weitere Kosten pro km). Die Detailansicht zeigt außerdem den Preis inklusive Fahrt, die Differenz zum Worst Case
+  inklusive Fahrt und einen Link zur Route auf OpenStreetMap.
+
 ## Erkennung ohne KI
 
 Die Beschreibung wird normalisiert und in Segmente zerlegt (Zeilen, Aufzählungen, `|`). Feld-Labels wie „CPU:“, „Grafikkarte“,
@@ -91,7 +110,9 @@ Anzeigen, den RAM in 62 und den Speicher in 57. Die übrigen Anzeigen enthalten 
   nur mit Kleinanzeigen. Die Detailansicht zeigt das als „eBay blockiert den Zugriff“ an.
 - Die AGB von Kleinanzeigen und eBay untersagen automatisierte Abrufe. Die App ist nur für den privaten Gebrauch gedacht. Sie wartet
   3–7 Sekunden zwischen Seitenabrufen, macht höchstens 40 Preisabfragen pro Runde und merkt sich Preise 3 Tage. Bei Sperren verlängert
-  sie die Wartezeit. Eine IP-Sperre ist trotzdem möglich.
+  sie die Wartezeit. Eine IP-Sperre ist trotzdem möglich. Der erste Komplett-Durchlauf liest alle Anzeigen im Umkreis und dauert
+  entsprechend länger (je nach Anzahl eine bis mehrere Stunden im Hintergrund).
+- Der Spritpreis ist ein Standardwert ohne Gewähr; bitte in den Einstellungen an den aktuellen Preis anpassen.
 - Ändert Kleinanzeigen das Seitenlayout, muss `src/kleinanzeigen.rs` angepasst werden. Zuletzt geprüft am 22.12.2026.
 - Kleinanzeigen-Werte sind Angebotspreise. Tatsächliche Verkaufspreise liegen oft darunter.
 - Startet die Oberfläche nicht (alte Grafiktreiber), versucht die App automatisch OpenGL. Erzwingen lässt sich das mit der
@@ -128,5 +149,7 @@ echo "CPU: Ryzen 5 5600X, RTX 3070, 16GB DDR4, 1TB NVMe" | cargo run --bin pcche
 | `src/market.rs` | Suchanfragen, Titelprüfung, Median, Cache |
 | `src/kleinanzeigen.rs`, `src/ebay.rs` | Seiten lesen |
 | `src/valuation.rs` | Teilewert, Schätzung fehlender Teile, Deal |
-| `src/monitor.rs` | Hintergrund-Überwachung, Telegram |
+| `src/monitor.rs` | Hintergrund-Überwachung (Komplett-Durchlauf, Warteschlange, Link-Prüfung), Telegram |
+| `src/travel.rs` | Fahrtdauer, Strecke, Kosten (OSRM, Schätzung) |
+| `src/store.rs` | Einstellungen, komprimierter Speicher |
 | `src/main.rs` | Oberfläche (egui) |

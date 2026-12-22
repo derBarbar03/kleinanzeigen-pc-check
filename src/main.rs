@@ -6,9 +6,10 @@ use egui_extras::{Column, TableBuilder};
 use pc_check::extract::extract;
 use pc_check::market::{MarketService, PriceBasis};
 use pc_check::model::Extraction;
-use pc_check::monitor::{self, Cmd, Event, Worker};
+use pc_check::monitor::{self, Cmd, Event, Stats, Worker};
 use pc_check::net::Fetcher;
-use pc_check::store::{data_dir, AdRecord, Settings, Store};
+use pc_check::travel::fmt_minutes;
+use pc_check::store::{data_dir, AdRecord, Settings};
 use pc_check::valuation::{evaluate, Origin, PartValue, Valuation};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
@@ -31,6 +32,7 @@ enum Tab {
 #[derive(PartialEq, Clone, Copy)]
 enum Filter {
     All,
+    Gone,
     Deals,
     PossibleDeals,
     Priced,
@@ -61,6 +63,9 @@ struct App {
     running: bool,
     busy: bool,
     log: Vec<String>,
+    url_input: String,
+    url_error: Option<String>,
+    stats: Stats,
     // Text prüfen
     a_title: String,
     a_price: String,
@@ -75,11 +80,10 @@ impl App {
         let dir = data_dir();
         let settings = Settings::load(&dir);
         let fetcher = Arc::new(Fetcher::new((settings.delay_min, settings.delay_max)));
-        let market = Arc::new(MarketService::new(fetcher.clone(), settings.market.clone(), Some(dir.join("market_cache.json"))));
+        let market = Arc::new(MarketService::new(fetcher.clone(), settings.market.clone(), Some(dir.join("market_cache.json.gz"))));
         let ctx = cc.egui_ctx.clone();
         let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
         let worker = monitor::spawn(settings.clone(), dir.clone(), market.clone(), fetcher, repaint);
-        let ads = Store::load(&dir).ads;
         cc.egui_ctx.all_styles_mut(|style| style.spacing.item_spacing = egui::vec2(8.0, 6.0));
         if settings.autostart {
             let _ = worker.tx.send(Cmd::Start);
@@ -88,7 +92,7 @@ impl App {
             dir,
             edit: settings.clone(),
             settings,
-            ads,
+            ads: Vec::new(),
             selected: None,
             worker,
             market,
@@ -100,6 +104,9 @@ impl App {
             running: false,
             busy: false,
             log: Vec::new(),
+            url_input: String::new(),
+            url_error: None,
+            stats: Stats::default(),
             a_title: String::new(),
             a_price: String::new(),
             a_desc: String::new(),
@@ -128,6 +135,17 @@ impl App {
                         self.ads.insert(0, *ad);
                     }
                 }
+                Event::Loaded(ads) => self.ads = ads,
+                Event::Removed(ids) => self.ads.retain(|a| !ids.contains(&a.id)),
+                Event::Select(id) => {
+                    self.selected = Some(id);
+                    self.tab = Tab::Ads;
+                    self.filter = Filter::All;
+                    self.url_error = None;
+                    self.url_input.clear();
+                }
+                Event::UrlError(e) => self.url_error = Some(e),
+                Event::Stats(s) => self.stats = s,
             }
         }
         if let Some(rx) = &self.a_rx {
@@ -145,8 +163,9 @@ impl App {
             .ads
             .iter()
             .filter(|a| match self.filter {
-                Filter::All => true,
-                Filter::Deals => a.valuation.is_deal,
+                Filter::All => a.gone_since.is_none(),
+                Filter::Gone => a.gone_since.is_some(),
+                Filter::Deals => a.valuation.is_deal && a.gone_since.is_none(),
                 Filter::PossibleDeals => a.valuation.is_deal || a.valuation.possible_deal,
                 Filter::Priced => a.price.is_some() && a.valuation.possible > 0.0,
                 Filter::Complete => a.extraction.flags.complete_pc,
@@ -154,7 +173,7 @@ impl App {
             .filter(|a| q.is_empty() || a.title.to_lowercase().contains(&q) || a.description.to_lowercase().contains(&q))
             .collect();
         match self.sort {
-            Sort::Newest => {}
+            Sort::Newest => v.sort_by(|a, b| b.posted_ts.cmp(&a.posted_ts).then(b.first_seen.cmp(&a.first_seen))),
             Sort::Savings => v.sort_by(|a, b| b.valuation.diff.unwrap_or(-1e9).partial_cmp(&a.valuation.diff.unwrap_or(-1e9)).unwrap()),
             Sort::Ratio => v.sort_by(|a, b| b.valuation.ratio.unwrap_or(0.0).partial_cmp(&a.valuation.ratio.unwrap_or(0.0)).unwrap()),
             Sort::PriceAsc => v.sort_by(|a, b| a.price.unwrap_or(1e9).partial_cmp(&b.price.unwrap_or(1e9)).unwrap()),
@@ -178,6 +197,9 @@ impl App {
             if ui.add_enabled(!self.busy, egui::Button::new("Jetzt prüfen")).clicked() {
                 let _ = self.worker.tx.send(Cmd::CheckNow);
             }
+            if ui.add_enabled(!self.busy, egui::Button::new("Alle Angebote durchsuchen")).on_hover_text("Alle Ergebnisseiten der Suche durchgehen (Komplett-Durchlauf)").clicked() {
+                let _ = self.worker.tx.send(Cmd::FullScan);
+            }
             if ui.add_enabled(!self.busy, egui::Button::new("Alle neu bewerten")).on_hover_text("Erkennung und Marktpreise für alle gespeicherten Anzeigen neu berechnen").clicked() {
                 let _ = self.worker.tx.send(Cmd::Reevaluate);
             }
@@ -196,9 +218,26 @@ impl App {
                 }
             }
             ui.separator();
-            let deals = self.ads.iter().filter(|a| a.valuation.is_deal).count();
-            ui.label(format!("{} Anzeigen · ", self.ads.len()));
+            let online: Vec<&AdRecord> = self.ads.iter().filter(|a| a.gone_since.is_none()).collect();
+            let deals = online.iter().filter(|a| a.valuation.is_deal).count();
+            let possible = online.iter().filter(|a| a.valuation.possible_deal).count();
+            ui.label(format!("{} Anzeigen online · ", online.len()));
             ui.label(RichText::new(format!("{deals} Deals")).color(GREEN).strong());
+            if possible > 0 {
+                ui.label(RichText::new(format!("· {possible} mögliche")).color(BLUE));
+            }
+            ui.separator();
+            // Link zu einer bestimmten Anzeige bewerten
+            let resp = ui.add(egui::TextEdit::singleline(&mut self.url_input).hint_text("Kleinanzeigen-Link einfügen …").desired_width(320.0));
+            let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui.button("Bewerten").on_hover_text("Diese Anzeige lesen und bewerten").clicked() || enter) && !self.url_input.trim().is_empty() {
+                let _ = self.worker.tx.send(Cmd::AnalyzeUrl(self.url_input.trim().to_string()));
+                self.url_error = None;
+                self.status = "Link wird geprüft …".into();
+            }
+            if let Some(e) = &self.url_error {
+                ui.label(RichText::new(e).color(RED));
+            }
         });
     }
 
@@ -206,18 +245,20 @@ impl App {
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("filter")
                 .selected_text(match self.filter {
-                    Filter::All => "Alle",
+                    Filter::All => "Alle (online)",
+                    Filter::Gone => "Nicht mehr online",
                     Filter::Deals => "Nur Deals (Worst Case)",
                     Filter::PossibleDeals => "Deals und mögliche Deals",
                     Filter::Priced => "Mit Preis und Teilewert",
                     Filter::Complete => "Nur Komplett-PCs",
                 })
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.filter, Filter::All, "Alle");
+                    ui.selectable_value(&mut self.filter, Filter::All, "Alle (online)");
                     ui.selectable_value(&mut self.filter, Filter::Deals, "Nur Deals (Worst Case)");
                     ui.selectable_value(&mut self.filter, Filter::PossibleDeals, "Deals und mögliche Deals");
                     ui.selectable_value(&mut self.filter, Filter::Priced, "Mit Preis und Teilewert");
                     ui.selectable_value(&mut self.filter, Filter::Complete, "Nur Komplett-PCs");
+                    ui.selectable_value(&mut self.filter, Filter::Gone, "Nicht mehr online");
                 });
             egui::ComboBox::from_id_salt("sort")
                 .selected_text(match self.sort {
@@ -303,7 +344,9 @@ impl App {
                         }
                     });
                     row.col(|ui| {
-                        if v.is_deal {
+                        if a.gone_since.is_some() {
+                            ui.label(RichText::new("nicht mehr online").color(RED));
+                        } else if v.is_deal {
                             ui.label(RichText::new("★ Deal").color(GREEN).strong());
                         } else if v.possible_deal {
                             ui.label(RichText::new("◇ möglicher Deal").color(BLUE).strong());
@@ -344,13 +387,64 @@ impl App {
             if ui.button("Anzeige auf Kleinanzeigen öffnen ↗").clicked() {
                 let _ = open::that(&a.url);
             }
+            if a.gone_since.is_some() {
+                ui.label(RichText::new("Nicht mehr online (verkauft oder gelöscht)").color(RED));
+            }
             ui.add_space(6.0);
             valuation_view(ui, &a.valuation, Some(price_text(&a)));
+            ui.add_space(8.0);
+            self.travel_view(ui, &a);
             ui.add_space(6.0);
             egui::CollapsingHeader::new("Beschreibung").default_open(false).show(ui, |ui| {
                 ui.label(&a.description);
             });
         });
+    }
+
+    fn travel_view(&self, ui: &mut egui::Ui, a: &AdRecord) {
+        let ts = &self.settings.travel;
+        if !ts.enabled {
+            return;
+        }
+        ui.label(RichText::new("Fahrt").strong());
+        let Some(t) = a.travel else {
+            ui.label(RichText::new("Noch nicht berechnet – wird bei „Alle neu bewerten“ ergänzt.").weak());
+            return;
+        };
+        let cost = ts.round_trip_cost(&t);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("Einfach: {:.0} km · {}", t.km, fmt_minutes(t.minutes)));
+            ui.separator();
+            ui.label(RichText::new(format!("Hin und zurück: {:.0} km · {}", 2.0 * t.km, fmt_minutes(2.0 * t.minutes))).strong());
+            ui.separator();
+            ui.label(RichText::new(format!("Kosten ca. {}", eur_cents(cost))).strong());
+        });
+        ui.label(
+            RichText::new(format!(
+                "{} · {:.1} l/100 km × {:.2} €/l{}",
+                if t.routed { "Strecke per Straßen-Routing (OpenStreetMap)" } else { "Strecke geschätzt (Luftlinie × 1,3, 60 km/h)" },
+                ts.consumption_l_100km,
+                ts.fuel_price_eur_l,
+                if ts.extra_eur_km > 0.0 { format!(" + {:.2} €/km", ts.extra_eur_km) } else { String::new() }
+            ))
+            .small()
+            .weak(),
+        );
+        if let Some(p) = a.price {
+            ui.label(format!("Preis inklusive Fahrt: {}", eur(p + cost)));
+            let d = a.valuation.worst - p - cost;
+            if a.valuation.worst > 0.0 {
+                ui.label(RichText::new(format!("Differenz Worst Case inklusive Fahrt: {:+.0} €", d)).color(if d >= 0.0 { GREEN } else { RED }));
+            }
+        }
+        let home = match (ts.home_lat, ts.home_lon) {
+            (Some(la), Some(lo)) => Some((la, lo)),
+            _ => self.stats.home,
+        };
+        if let (Some(h), Some(la), Some(lo)) = (home, a.lat, a.lon) {
+            let url = format!("https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route={:.5}%2C{:.5}%3B{:.5}%2C{:.5}", h.0, h.1, la, lo);
+            ui.hyperlink_to(RichText::new("Route auf OpenStreetMap ansehen ↗").small(), url);
+        }
     }
 
     fn analyze_tab(&mut self, ui: &mut egui::Ui) {
@@ -423,6 +517,22 @@ impl App {
                 }
             });
             ui.add_space(6.0);
+            let st = &self.stats;
+            ui.label(format!(
+                "Gespeichert: {} Anzeigen online, {} nicht mehr online, {} in der Warteschlange – {} · Teilepreise: {} Einträge – {}",
+                st.ads,
+                st.gone,
+                st.queue,
+                kb(st.store_bytes),
+                st.cache_entries,
+                kb(st.cache_bytes)
+            ));
+            ui.label(if st.last_full_scan > 0 {
+                format!("Letzter Komplett-Durchlauf: {}", chrono::DateTime::from_timestamp(st.last_full_scan, 0).map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M").to_string()).unwrap_or_default())
+            } else {
+                "Noch kein Komplett-Durchlauf – startet automatisch mit der Überwachung".into()
+            });
+            ui.add_space(6.0);
             ui.label(RichText::new("Teilewerte stammen ausschließlich aus Kleinanzeigen-Angeboten und verkauften eBay-Artikeln. Gibt es zu wenige passende Vergleichspreise, steht dort „keine Daten“.").weak());
         }
     }
@@ -443,8 +553,17 @@ fn settings_grid(s: &mut Settings, ui: &mut egui::Ui) {
                     }
                 });
                 ui.end_row();
-                ui.label("Ergebnisseiten pro Runde");
-                ui.add(egui::DragValue::new(&mut s.pages).range(1..=5));
+                ui.label("Seiten pro normaler Runde (max.)");
+                ui.add(egui::DragValue::new(&mut s.pages).range(1..=20)).on_hover_text("Die Runde hört früher auf, sobald eine Seite nur bekannte Anzeigen enthält");
+                ui.end_row();
+                ui.label("Komplett-Durchlauf alle (Stunden)");
+                ui.add(egui::DragValue::new(&mut s.full_scan_hours).range(1..=168)).on_hover_text("Alle Ergebnisseiten durchsuchen; erkennt auch verkaufte/gelöschte Anzeigen");
+                ui.end_row();
+                ui.label("Neue Anzeigen pro Runde lesen (max.)");
+                ui.add(egui::DragValue::new(&mut s.max_new_per_cycle).range(5..=500));
+                ui.end_row();
+                ui.label("Nicht mehr online: löschen nach (Tagen)");
+                ui.add(egui::DragValue::new(&mut s.keep_gone_days).range(1..=365));
                 ui.end_row();
                 ui.label("Abstand zwischen Runden (Minuten)");
                 ui.add(egui::DragValue::new(&mut s.interval_min).range(3..=240));
@@ -491,6 +610,37 @@ fn settings_grid(s: &mut Settings, ui: &mut egui::Ui) {
                 ui.end_row();
                 ui.label("Netzteil, Gehäuse, HDDs");
                 ui.checkbox(&mut s.deal.exclude_psu_case_hdd, "nicht einrechnen");
+                ui.end_row();
+
+                ui.strong("Fahrt");
+                ui.end_row();
+                ui.label("Fahrt anzeigen");
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut s.travel.enabled, "");
+                    ui.checkbox(&mut s.travel.use_routing, "Straßen-Routing (OSRM/OpenStreetMap), sonst Schätzung");
+                });
+                ui.end_row();
+                ui.label("Verbrauch (l/100 km)");
+                ui.add(egui::DragValue::new(&mut s.travel.consumption_l_100km).range(1.0..=30.0).speed(0.1));
+                ui.end_row();
+                ui.label("Spritpreis (€/l)");
+                ui.add(egui::DragValue::new(&mut s.travel.fuel_price_eur_l).range(0.5..=5.0).speed(0.01));
+                ui.end_row();
+                ui.label("Weitere Kosten (€/km)");
+                ui.add(egui::DragValue::new(&mut s.travel.extra_eur_km).range(0.0..=2.0).speed(0.01)).on_hover_text("z.B. Verschleiß; 0 = nur Sprit");
+                ui.end_row();
+                ui.label("Eigener Startpunkt (optional)");
+                ui.horizontal(|ui| {
+                    let mut lat = s.travel.home_lat.map(|v| v.to_string()).unwrap_or_default();
+                    let mut lon = s.travel.home_lon.map(|v| v.to_string()).unwrap_or_default();
+                    ui.label("Breite");
+                    ui.add(egui::TextEdit::singleline(&mut lat).desired_width(80.0).hint_text("48.5879"));
+                    ui.label("Länge");
+                    ui.add(egui::TextEdit::singleline(&mut lon).desired_width(80.0).hint_text("8.8793"));
+                    s.travel.home_lat = lat.replace(',', ".").trim().parse().ok();
+                    s.travel.home_lon = lon.replace(',', ".").trim().parse().ok();
+                    ui.label(RichText::new("leer = Mittelpunkt des Suchorts").small().weak());
+                });
                 ui.end_row();
 
                 ui.strong("Deal");
@@ -546,6 +696,18 @@ fn eur(v: f64) -> String {
         out.push(c);
     }
     format!("{}{} €", if v < 0.0 { "-" } else { "" }, out)
+}
+
+fn kb(bytes: u64) -> String {
+    if bytes >= 1_000_000 {
+        format!("{:.1} MB", bytes as f64 / 1_000_000.0).replace('.', ",")
+    } else {
+        format!("{} KB", (bytes as f64 / 1000.0).ceil())
+    }
+}
+
+fn eur_cents(v: f64) -> String {
+    format!("{:.2} €", v).replace('.', ",")
 }
 
 fn price_text(a: &AdRecord) -> String {
