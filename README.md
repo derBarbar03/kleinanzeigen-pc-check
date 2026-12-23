@@ -142,14 +142,16 @@ Farben und Stil kommen aus `src/umgebung.rs`, Modul `theme`, die Regeln als Skil
 
 ## App-Umgebung
 
-PC-Check läuft allein und als Tab in der [App-Umgebung](https://github.com/derBarbar03/Rust-App-Umgebung): `pc-check.exe` in deren
-Ordner `apps` legen. `src/umgebung.rs` ist eine unveränderte Kopie des SDK der Umgebung und wird nicht bearbeitet. In der Umgebung
+PC-Check läuft allein und als Tab in der [App-Umgebung](https://github.com/derBarbar03/Rust-App-Umgebung). Dort auf der Startseite
+"Von GitHub hinzufügen" mit `derBarbar03/kleinanzeigen-pc-check` wählen: Die Umgebung lädt PC-Check und holt bei jedem Start das neueste
+Release. `src/umgebung.rs` ist eine unveränderte Kopie des SDK der Umgebung und wird nicht bearbeitet. In der Umgebung
 gilt deren Akzentfarbe, und Strg+Tab wechselt auch aus PC-Check heraus den Tab.
 
 ## Download
 
-Jeder Push baut über GitHub Actions eine Windows-Exe, Artefakt `pc-check-windows`. Herunterladen unter **Actions**, Workflow
-**Windows build**, neueste Ausführung, **Artifacts**. Dafür ist eine GitHub-Anmeldung nötig.
+Jeder Push auf `main` baut über GitHub Actions eine Windows-Exe und legt ein Release `build-<Nummer>` mit `pc-check.exe` an.
+Herunterladen unter **Releases**, die App-Umgebung holt es von selbst. Jeder Push baut außerdem das Artefakt `pc-check-windows`
+unter **Actions**.
 
 ## Selbst bauen
 
