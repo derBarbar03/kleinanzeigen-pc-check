@@ -138,7 +138,13 @@ Anzeigen, den RAM in 62 und den Speicher in 57. Die übrigen Anzeigen enthalten 
 Die Oberfläche folgt dem Steam-Theme **Minimal Dark** von SaiyajinK im Millennium-Look: fast schwarze Flächen, 1-px-Linien,
 Ecken mit 5 px und eine Akzentfarbe, die bei Hover Rahmen und Text färbt. Wie im Theme kommt der Akzent aus der Windows-Akzentfarbe; ohne sie gilt Orange. In den
 Einstellungen unter **Darstellung** lässt sich eine eigene Farbe wählen. Als Schrift nutzt die App Segoe UI, wenn vorhanden.
-Farben und Stil stehen gesammelt in `src/theme.rs`, die Regeln als Skill in `.claude/skills/minimal-dark-design`.
+Farben und Stil kommen aus `src/umgebung.rs`, Modul `theme`, die Regeln als Skill in `.claude/skills/minimal-dark-design`.
+
+## App-Umgebung
+
+PC-Check läuft allein und als Tab in der [App-Umgebung](https://github.com/derBarbar03/Rust-App-Umgebung): `pc-check.exe` in deren
+Ordner `apps` legen. `src/umgebung.rs` ist eine unveränderte Kopie des SDK der Umgebung und wird nicht bearbeitet. In der Umgebung
+gilt deren Akzentfarbe, und Strg+Tab wechselt auch aus PC-Check heraus den Tab.
 
 ## Download
 
@@ -180,4 +186,4 @@ echo "CPU: Ryzen 5 5600X, RTX 3070, 16GB DDR4, 1TB NVMe" | cargo run --bin pcche
 | `src/travel.rs` | Fahrtdauer, Strecke, Kosten über OSRM oder Schätzung |
 | `src/store.rs` | Einstellungen, komprimierter Speicher |
 | `src/main.rs` | Oberfläche (egui) |
-| `src/theme.rs` | Design Minimal Dark: Farben, Stil, Akzentfarbe |
+| `src/umgebung.rs` | SDK der App-Umgebung: Start als Tab, Design Minimal Dark mit Farben, Stil, Akzentfarbe |

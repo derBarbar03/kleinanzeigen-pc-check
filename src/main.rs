@@ -17,8 +17,9 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
-mod theme;
-use theme::{BLUE, PROGRESS as GREEN, RED, YELLOW as AMBER};
+// Unveränderte Kopie aus dem Plugin rust-app-umgebung: Start als Tab in der App-Umgebung und Design Minimal Dark
+mod umgebung;
+use umgebung::theme::{self, BLUE, PROGRESS as GREEN, RED, YELLOW as AMBER};
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
@@ -693,6 +694,9 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
             if let Some(c) = s.accent.as_mut() {
                 ui.color_edit_button_srgb(c);
             }
+            if umgebung::eingebettet() {
+                ui.label(RichText::new("In der App-Umgebung gilt deren Farbe").small().color(theme::TEXT_MUTED));
+            }
         });
         ui.end_row();
 
@@ -979,11 +983,11 @@ fn main() -> eframe::Result {
     // Standard: wgpu (DirectX 12/Vulkan). Falls die Grafik dafür nicht reicht: OpenGL.
     let prefer_glow = std::env::var("PC_CHECK_RENDERER").map(|v| v == "glow").unwrap_or(false);
     let first = if prefer_glow { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu };
-    match eframe::run_native("PC-Check", options(first), Box::new(|cc| Ok(Box::new(App::new(cc))))) {
+    match umgebung::run_native("PC-Check", options(first), Box::new(|cc| Ok(Box::new(App::new(cc))))) {
         Ok(()) => Ok(()),
         Err(e) if !prefer_glow => {
             eprintln!("wgpu nicht verfügbar: {e}, starte mit OpenGL");
-            eframe::run_native("PC-Check", options(eframe::Renderer::Glow), Box::new(|cc| Ok(Box::new(App::new(cc)))))
+            umgebung::run_native("PC-Check", options(eframe::Renderer::Glow), Box::new(|cc| Ok(Box::new(App::new(cc)))))
         }
         Err(e) => Err(e),
     }
