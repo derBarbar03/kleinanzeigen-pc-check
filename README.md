@@ -126,6 +126,11 @@ Anzeigen, den RAM in 62 und den Speicher in 57. Die übrigen Anzeigen enthalten 
 - Startet die Oberfläche nicht (alte Grafiktreiber), versucht die App automatisch OpenGL. Erzwingen lässt sich das mit der
   Umgebungsvariable `PC_CHECK_RENDERER=glow`.
 
+## Download
+
+Jeder Push baut über GitHub Actions eine Windows-Exe (Artefakt `pc-check-windows`): unter **Actions → Windows build → neueste
+Ausführung → Artifacts** herunterladen (GitHub-Anmeldung nötig, Artefakte werden 90 Tage aufbewahrt).
+
 ## Selbst bauen
 
 ```bash
