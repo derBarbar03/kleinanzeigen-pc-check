@@ -6,12 +6,6 @@ use crate::text::{negated, Doc, Label};
 use regex::Regex;
 use std::sync::LazyLock;
 
-macro_rules! re {
-    ($s:expr) => {
-        LazyLock::new(|| Regex::new($s).unwrap())
-    };
-}
-
 static CASE: LazyLock<Regex> = re!(
     r"\b(fractal(?:\s*design)?\s*(?:meshify\s*(?:2|c|s2)?(?:\s*compact|\s*mini|\s*xl|\s*lite|\s*rgb)*|define\s*(?:7|r[4-6]|c|s2|mini\s*c)?(?:\s*compact|\s*xl|\s*mini)*|north(?:\s*xl)?|pop\s*(?:air|silent|mini)?|torrent(?:\s*compact|\s*nano)?|focus\s*g?2?|node\s*\d{3}|ridge|terra|era|core\s*\d{4}|vector\s*rs)|nzxt\s*h\s?\d{1,3}(?:\s*(?:flow|elite|i|v2|rgb))*|lian\s*li\s*(?:o11\s*(?:dynamic|air|vision)?(?:\s*evo|\s*mini|\s*xl|\s*rgb)*|lancool\s*(?:ii|iii|\d{3})?(?:\s*mesh)?|a4-h2o|pc-o11|vector\s*v\d{3})|be\s*quiet!?\s*(?:pure\s*base|silent\s*base|dark\s*base|shadow\s*base|light\s*base)\s*\d{3}\s*(?:dx|fx|lx)?|corsair\s*(?:\d{3,4}[dxrt](?:\s*airflow|\s*rgb)*|icue\s*\d{3,4}[dxrt]?(?:\s*rgb)?|carbide\s*\w+|crystal\s*\w+|obsidian\s*\w+|frame\s*\d{4}d?)|phanteks\s*(?:eclipse\s*\w+|p[3-6]00a?|enthoo\s*\w+|evolv\s*\w+|nv[579]|xt\s*\w+)|cooler\s*master\s*(?:nr\s?200p?|td\s?500\w*|h500\w*|masterbox\s*\w+|mastercase\s*\w+|cosmos\s*\w*|qube\s*\d{3}|haf\s*\w+)|thermaltake\s*(?:core\s*\w+|view\s*\d{2}|versa\s*\w+|s\d{3}|ceres\s*\d{3}|tower\s*\d{3}|ah\s*t\d{3})|hyte\s*y\s?\d{2}|montech\s*(?:air\s*\d{3}|x3|sky\s*two|king\s*95)|jonsbo\s*\w+|deepcool\s*(?:ch\d{3}|cc\d{3}|matrexx\s*\d{2}|cg\d{3}|ck\d{3}|morpheus|macube\s*\d{3})|sharkoon\s*(?:rebel\s*\w+|tg\d|vs\d|m\d{2}|rgb\s*\w+|elite\s*shark\s*\w+)|aerocool\s*\w+|kolink\s*\w+|antec\s*(?:p\d{2,3}|df\d{3}|nx\d{3}|c8|flux\s*\w*)|ssupd\s*meshlicious|formd\s*t1|dan\s*a4|silverstone\s*\w+|xigmatek\s*\w+|asus\s*(?:rog\s*)?(?:hyperion|helios|tuf\s*gaming\s*gt\d{3}|prime\s*ap201|a21|a31)|msi\s*mag\s*(?:forge|vampiric|shield|pano)\s*\w*|endorfy\s*(?:signum|ventum|regnum|arx|thock)\s*\w*|zalman\s*(?:z\d|i\d|t\d|s\d)\w*)"
 );
@@ -90,7 +84,7 @@ pub fn find_coolers(doc: &Doc) -> Vec<Cand> {
             let attrs = Attrs { model: Some(format!("aio {size}")), family: Some("aio".into()), partial: true, ..Default::default() };
             out.push(Cand::new(
                 doc,
-                Part::new(Category::Cooler, format!("cooler:aio-{size}"), format!("AIO-Wasserkühlung {size} mm (Modell nicht angegeben)"), attrs),
+                Part::new(Category::Cooler, format!("cooler:aio-{size}"), format!("AIO-Wasserkühlung {size} mm"), attrs),
                 m.start(),
                 m.end(),
             ));
@@ -116,14 +110,13 @@ pub fn title_words(s: &str) -> String {
 
 static WANTED: LazyLock<Regex> = re!(r"^\s*(suche|gesucht|ankauf|kaufe|wir kaufen|ich kaufe|biete geld)\b|\bsuche\b|\bgesucht\b|\bankauf\b");
 static TRADE: LazyLock<Regex> = re!(r"\btausch(e|en)?\b|\bnur tausch|\btausche gegen");
-static DEFECT_STRONG: LazyLock<Regex> = re!(
-    r"startet nicht|bootet nicht|fährt nicht hoch|geht nicht (mehr )?an|kein bild|funktioniert (leider |derzeit |aktuell )?nicht|nicht (mehr )?funktionsfähig|ohne funktion|kein post|post nicht|piept nur|als ersatzteil|ersatzteilspender|für teile|ausschlachten|wasserschaden|brandschaden|(pc|rechner|computer|gerät|system)\s+(ist\s+)?(leider\s+)?defekt|defekte[rs]?\s+(pc|rechner|computer)|an bastler|bastlerware|bastlergerät|für bastler oder|nur für bastler"
-);
-static RESOLVED: LazyLock<Regex> = re!(
-    r"behoben|gelöst|repariert|beseitigt|ausgetauscht|ersetzt|getauscht|vergangenheit|früher|hatte|\bwar\b|waren|gewesen|neu gekauft|gewährleistung|haftung|garantie|rücknahme|rückgabe|übernehme ich keine|ausschluss|ideal für|perfekt für|geeignet für|nerds|liebhaber|ausgangspunkt|projekt"
-);
+/// Nur ausdrückliche Defekt-Aussagen ("defekt", "startet nicht" …), keine Vermutungen wie "für Bastler".
 static DEFECT: LazyLock<Regex> = re!(
-    r"defekt|kaputt|bastler|ohne funktion|funktioniert nicht|funktioniert leider nicht|startet nicht|bootet nicht|geht nicht (mehr )?an|kein bild|bluescreen|blue screen|stürzt (ständig |immer )?ab|absturz|für teile|als ersatzteil|ersatzteilspender|ausschlachten|nicht getestet|ungetestet|unbekannter zustand|fehlerhaft|wasserschaden|brandschaden|überhitzt|piept nur|post nicht|kein post|nicht funktionsfähig"
+    r"defekt|kaputt|funktioniert (leider |derzeit |aktuell |nicht mehr )?nicht|startet nicht|bootet nicht|fährt nicht (mehr )?hoch|geht nicht (mehr )?an|kein bild|nicht (mehr )?funktionsfähig|ohne funktion|wasserschaden|brandschaden"
+);
+/// Satz beschreibt einen behobenen Fehler oder ist ein Haftungsausschluss
+static RESOLVED: LazyLock<Regex> = re!(
+    r"behoben|gelöst|repariert|beseitigt|ausgetauscht|ersetzt|getauscht|vergangenheit|früher|hatte|\bwar\b|waren|gewesen|neu gekauft|gewährleistung|haftung|garantie|rücknahme|rückgabe|übernehme ich keine|ausschluss"
 );
 static PC_TITLE: LazyLock<Regex> = re!(
     r"\b(pc|pcs|computer|rechner|workstation|desktop|komplettsystem|komplett[\s-]?pc|optiplex|thinkcentre|thinkstation|elitedesk|prodesk|esprimo|celsius|precision|vostro|gamer|gaming[\s-]?pc|mini[\s-]?pc|htpc|server|system|setup)\b"
@@ -169,9 +162,37 @@ static FEHLT: LazyLock<Regex> = re!(
     r"\b(cpu|prozessor|grafikkarte|gpu|graka|ram|arbeitsspeicher|festplatte|ssd|hdd|netzteil|mainboard|gehäuse)\b[^\n.,]{0,25}?\b(fehlt|fehlen|nicht\s+(?:mehr\s+)?(?:enthalten|dabei|inklusive|inbegriffen|vorhanden|verbaut|im\s+lieferumfang|im\s+preis)|ausgebaut|separat|wurde\s+verkauft|bereits\s+verkauft|wird\s+nicht\s+mitverkauft|gehört\s+nicht\s+dazu)"
 );
 
+/// Anzeigename für Komplettgeräte ("imac" -> "iMac")
+fn device_name(w: &str) -> String {
+    let w = w.replace(['-', ' '], "");
+    match w.as_str() {
+        "imac" => "iMac".into(),
+        "macmini" => "Mac mini".into(),
+        "macstudio" => "Mac Studio".into(),
+        "macpro" => "Mac Pro".into(),
+        "macbook" => "MacBook".into(),
+        "allinonepc" | "aiopc" => "All-in-One-PC".into(),
+        "nuc" | "nas" => w.to_uppercase(),
+        "thinclient" => "Thin Client".into(),
+        "touchpanel" | "panelpc" => "Panel-PC".into(),
+        "steamdeck" => "Steam Deck".into(),
+        "playstation" => "PlayStation".into(),
+        other => crate::extract::cap(other),
+    }
+}
+
 /// Position des ersten Komplett-PC-Worts im (normalisierten) Text.
 pub fn pc_word_pos(t: &str) -> Option<usize> {
     PC_TITLE.find(t).map(|m| m.start())
+}
+
+/// Kurzer Ausschnitt um eine Fundstelle, an Wortgrenzen ("Lüfter defekt").
+fn short_context(doc: &Doc, start: usize, end: usize) -> String {
+    let before = doc.before(start, 24);
+    let before = before.split_once(' ').filter(|_| before.len() >= 24).map(|(_, r)| r).unwrap_or(before);
+    let after = doc.after(end, 16);
+    let after = after.rsplit_once(' ').filter(|_| after.len() >= 16).map(|(l, _)| l).unwrap_or(after);
+    format!("{}{}{}", before, &doc.text[start..end], after).trim().trim_matches(|c: char| !c.is_alphanumeric()).to_string()
 }
 
 fn sentence_at(t: &str, pos: usize) -> &str {
@@ -186,22 +207,13 @@ pub fn flags(title: &Doc, desc: &Doc) -> Flags {
     let mut f = Flags { wanted: WANTED.is_match(tt), trade: TRADE.is_match(tt), pc_title: PC_TITLE.is_match(tt), ..Default::default() };
 
     for doc in [title, desc] {
-        for (rx, strong) in [(&*DEFECT_STRONG, true), (&*DEFECT, false)] {
-            for m in rx.find_iter(&doc.text) {
-                if negated(doc, m.start()) {
-                    continue;
-                }
-                let sentence = sentence_at(&doc.text, m.start());
-                if RESOLVED.is_match(sentence) && !doc.is_title {
-                    continue;
-                }
-                if f.defect_hint.is_none() {
-                    f.defect_hint = Some(doc.snippet(m.start()));
-                }
-                // Im Titel zählt jeder Defekt-Hinweis, in der Beschreibung nur eindeutige Formulierungen
-                if strong || doc.is_title {
-                    f.defect = true;
-                }
+        for m in DEFECT.find_iter(&doc.text) {
+            if negated(doc, m.start()) || (!doc.is_title && RESOLVED.is_match(sentence_at(&doc.text, m.start()))) {
+                continue;
+            }
+            f.defect = true;
+            if f.defect_hint.is_none() {
+                f.defect_hint = Some(short_context(doc, m.start(), m.end()));
             }
         }
     }
@@ -237,7 +249,7 @@ pub fn flags(title: &Doc, desc: &Doc) -> Flags {
     }
     if let Some(m) = INTEGRATED.find(tt) {
         f.integrated = true;
-        f.integrated_reason = Some(format!("Komplettgerät ({})", m.as_str()));
+        f.integrated_reason = Some(device_name(m.as_str()));
     }
     f.bundle = BUNDLE.is_match(tt);
     let times_n = TIMES_N.captures_iter(tt).any(|c| c.get(1).is_none() && c.get(3).is_none());

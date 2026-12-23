@@ -107,7 +107,7 @@ impl Default for MarketSettings {
 // ------------------------------------------------------------------ Suchanfragen
 
 fn cap_text(gb: u32) -> String {
-    if gb >= 1000 && gb % 1000 == 0 {
+    if gb >= 1000 && gb.is_multiple_of(1000) {
         format!("{}tb", gb / 1000)
     } else if gb >= 1000 {
         format!("{}tb", crate::extract::storage::fmt_tb(gb).replace(',', "."))
@@ -126,9 +126,9 @@ pub fn query_for(p: &Part) -> Option<Query> {
                 let text = rep.split(':').nth(1)?.replace("ryzen-", "ryzen ").replace('-', " ");
                 return Some(Query {
                     key: rep.clone(),
-                    text: strip_suffix_for_search(&text),
+                    text: text.clone(),
                     matcher: Matcher::Key { category: Category::Cpu, key: rep.clone(), vram: None, alt: vec![] },
-                    note: Some(format!("Modell nicht angegeben – geschätzt über typisches Modell {}", text.to_uppercase())),
+                    note: Some(format!("Geschätzt über {}", model_name(&rep))),
                 });
             }
             let fam = a.family.as_deref()?;
@@ -169,7 +169,7 @@ pub fn query_for(p: &Part) -> Option<Query> {
                 key: format!("ram:{}:{gb}{}", kind.lower(), if a.sodimm { ":so" } else { "" }),
                 text: format!("{gb}gb {}{so}", kind.lower()),
                 matcher: Matcher::Ram { gb, kind, sodimm: a.sodimm },
-                note: if a.ram_kind_inferred { Some("RAM-Typ aus der Plattform abgeleitet".into()) } else { None },
+                note: if a.ram_kind_inferred { Some(format!("{} aus Plattform", kind.name())) } else { None },
             })
         }
         Category::Storage => {
@@ -184,7 +184,7 @@ pub fn query_for(p: &Part) -> Option<Query> {
                 key: format!("storage:{t}:{gb}"),
                 text: format!("{} {t}", cap_text(gb)),
                 matcher: Matcher::Storage { gb, kind },
-                note: if a.guessed { Some("Typ nicht angegeben – angenommen".into()) } else { None },
+                note: if a.guessed { Some("Typ unbekannt".into()) } else { None },
             })
         }
         Category::Mainboard => {
@@ -192,7 +192,7 @@ pub fn query_for(p: &Part) -> Option<Query> {
                 return Some(Query { key: format!("board:{cs}"), text: format!("{cs} mainboard"), matcher: Matcher::Chipset(cs.clone()), note: None });
             }
             let s = a.socket.as_ref()?;
-            socket_query(s, Some("Chipsatz nicht angegeben – Durchschnitt aller Boards für diesen Sockel".into()))
+            socket_query(s, Some("Chipsatz unklar".into()))
         }
         Category::Psu => {
             let w = a.watt?;
@@ -201,11 +201,12 @@ pub fn query_for(p: &Part) -> Option<Query> {
         Category::Case | Category::Cooler => {
             if p.category == Category::Cooler && a.partial {
                 let size = a.model.as_deref()?.trim_start_matches("aio ").to_string();
+                let note = Some("Modell unklar".to_string());
                 return Some(Query {
                     key: format!("cooler:aio-{size}"),
                     text: format!("aio wasserkühlung {size}"),
                     matcher: Matcher::Aio(size),
-                    note: Some("Modell nicht angegeben – Durchschnitt für diese Radiatorgröße".into()),
+                    note,
                 });
             }
             if a.partial {
@@ -226,6 +227,15 @@ pub fn query_for(p: &Part) -> Option<Query> {
     }
 }
 
+/// Anzeigename aus einem Schlüssel: "intel:i5-8500" -> "i5-8500", "amd:ryzen-5-3600" -> "Ryzen 5 3600"
+fn model_name(key: &str) -> String {
+    let name = key.split(':').nth(1).unwrap_or(key);
+    match name.strip_prefix("ryzen-") {
+        Some(rest) => format!("Ryzen {}", rest.replace('-', " ").to_uppercase()),
+        None => name.to_string(),
+    }
+}
+
 /// Formatierte Kapazität (z.B. 932 GB, 465 GB, 1863 GB) auf die Nenngröße der Platte runden.
 pub fn nominal_capacity(gb: u32) -> u32 {
     const NOMINAL: &[u32] = &[120, 128, 240, 250, 256, 480, 500, 512, 960, 1000, 2000, 3000, 4000, 6000, 8000, 10000, 12000, 16000, 18000, 20000];
@@ -242,10 +252,6 @@ pub fn nominal_capacity(gb: u32) -> u32 {
             da.partial_cmp(&db).unwrap()
         })
         .unwrap_or(&gb)
-}
-
-fn strip_suffix_for_search(t: &str) -> String {
-    t.to_string()
 }
 
 fn socket_query(s: &str, note: Option<String>) -> Option<Query> {
@@ -269,8 +275,8 @@ pub fn estimate_queries(e: &Extraction, include_psu_case: bool) -> Vec<(Category
     let has = |c| e.has(c) || e.flags.absent.contains(&c);
     if !has(Category::Mainboard) {
         if let Some(sock) = e.first(Category::Cpu).and_then(|c| cpu::socket_for(&c.attrs)) {
-            if let Some(q) = socket_query(sock, Some("nicht in der Anzeige – Durchschnitt aller Boards für diesen Sockel".into())) {
-                out.push((Category::Mainboard, format!("Mainboard Sockel {} (nicht genannt)", sock.to_uppercase()), q));
+            if let Some(q) = socket_query(sock, Some("Nicht genannt".into())) {
+                out.push((Category::Mainboard, format!("Mainboard {}", sock.to_uppercase()), q));
             }
         }
     }
@@ -278,15 +284,15 @@ pub fn estimate_queries(e: &Extraction, include_psu_case: bool) -> Vec<(Category
         let w = psu_watt_for(e);
         out.push((
             Category::Psu,
-            format!("Netzteil ~{w} W (nicht genannt)"),
-            Query { key: format!("psu:{w}"), text: format!("netzteil {w}w"), matcher: Matcher::Psu { watt: w }, note: Some("nicht in der Anzeige – typische Leistung für diese Grafikkarte".into()) },
+            format!("Netzteil {w} W"),
+            Query { key: format!("psu:{w}"), text: format!("netzteil {w}w"), matcher: Matcher::Psu { watt: w }, note: Some("Nicht genannt".into()) },
         ));
     }
     if include_psu_case && !has(Category::Case) {
         out.push((
             Category::Case,
-            "Gehäuse (nicht genannt)".into(),
-            Query { key: "case:generic".into(), text: "pc gehäuse".into(), matcher: Matcher::CaseGeneric, note: Some("nicht in der Anzeige – Durchschnitt einfacher PC-Gehäuse".into()) },
+            "Gehäuse".into(),
+            Query { key: "case:generic".into(), text: "pc gehäuse".into(), matcher: Matcher::CaseGeneric, note: Some("Nicht genannt".into()) },
         ));
     }
     out
@@ -608,10 +614,10 @@ impl MarketService {
         entry.ebay_used = s.use_ebay;
         entry.rules = MATCH_RULES;
         if s.use_kleinanzeigen && *self.ka_blocked.lock().unwrap() {
-            entry.ka_error = Some("Kleinanzeigen blockiert den Zugriff – pausiert bis zum Neustart".into());
+            entry.ka_error = Some("gesperrt".into());
         }
         if s.use_ebay && *self.ebay_blocked.lock().unwrap() {
-            entry.ebay_error = Some("eBay blockiert den Zugriff – pausiert bis zum Neustart".into());
+            entry.ebay_error = Some("gesperrt".into());
         }
         if s.use_kleinanzeigen && !*self.ka_blocked.lock().unwrap() {
             match self.fetcher.get(&kleinanzeigen::market_search_url(&q.text)) {
@@ -683,15 +689,15 @@ impl MarketService {
 
 /// Wert gemäß Preisbasis aus einem Cache-Eintrag.
 pub fn choose(entry: &Entry, basis: PriceBasis) -> Option<(f64, String)> {
-    let ka = entry.ka.as_ref().map(|s| (s.median, format!("Kleinanzeigen-Angebote (n={})", s.n)));
-    let eb = entry.ebay.as_ref().map(|s| (s.median, format!("eBay verkauft (n={})", s.n)));
+    let ka = entry.ka.as_ref().map(|s| (s.median, "Kleinanzeigen".to_string()));
+    let eb = entry.ebay.as_ref().map(|s| (s.median, "eBay".to_string()));
     match (ka, eb, basis) {
         (None, None, _) => None,
         (Some(k), None, _) => Some(k),
         (None, Some(e), _) => Some(e),
         (Some(_), Some(e), PriceBasis::EbayFirst) => Some(e),
         (Some(k), Some(_), PriceBasis::KleinanzeigenFirst) => Some(k),
-        (Some(k), Some(e), PriceBasis::Average) => Some((((k.0 + e.0) / 2.0).round(), "Mittel aus Kleinanzeigen und eBay".into())),
+        (Some(k), Some(e), PriceBasis::Average) => Some((((k.0 + e.0) / 2.0).round(), "Mittelwert".into())),
         (Some(k), Some(e), PriceBasis::Lower) => Some(if k.0 <= e.0 { k } else { e }),
     }
 }

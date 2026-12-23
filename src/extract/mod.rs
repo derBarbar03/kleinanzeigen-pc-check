@@ -114,12 +114,12 @@ fn bare_specs(doc: &Doc, need_ram: bool, need_storage: bool) -> Vec<Cand> {
         let gb: u32 = c[1].parse().unwrap_or(0);
         if need_ram && memory::RAM_SIZES.contains(&gb) && (4..=128).contains(&gb) && !out.iter().any(|x| x.part.category == Category::Ram) {
             let attrs = Attrs { gb: Some(gb), guessed: true, ..Default::default() };
-            out.push(Cand::new(doc, Part::new(Category::Ram, format!("ram:unknown:{gb}"), format!("{gb} GB (aus Aufzählung)"), attrs), m.start(), m.end()));
-        } else if need_storage && gb >= 120 && gb <= 8000 {
+            out.push(Cand::new(doc, Part::new(Category::Ram, format!("ram:unknown:{gb}"), format!("{gb} GB"), attrs), m.start(), m.end()));
+        } else if need_storage && (120..=8000).contains(&gb) {
             let attrs = Attrs { gb: Some(gb), storage_kind: Some(StorageKind::Ssd), guessed: true, ..Default::default() };
             out.push(Cand::new(
                 doc,
-                Part::new(Category::Storage, format!("storage:ssd:{gb}"), format!("{gb} GB SSD (Typ angenommen)"), attrs),
+                Part::new(Category::Storage, format!("storage:ssd:{gb}"), format!("{gb} GB SSD"), attrs),
                 m.start(),
                 m.end(),
             ));
@@ -141,7 +141,7 @@ fn bare_specs(doc: &Doc, need_ram: bool, need_storage: bool) -> Vec<Cand> {
                     Part::new(
                         Category::Storage,
                         format!("storage:{:?}:{gb}", kind).to_lowercase(),
-                        format!("{} TB {} (Typ angenommen)", storage::fmt_tb(gb), kind.name()),
+                        format!("{} TB {}", storage::fmt_tb(gb), if kind == StorageKind::Hdd { "HDD" } else { "SSD" }),
                         attrs,
                     ),
                     m.start(),
@@ -199,7 +199,7 @@ pub fn extract(title: &str, description: &str) -> Extraction {
     if let Some(c) = &cpu {
         if c.attrs.mobile && !flags.integrated {
             flags.integrated = true;
-            flags.integrated_reason = Some(format!("Mobil-Prozessor {} (fest verlötet)", c.label));
+            flags.integrated_reason = Some("Mobil-CPU".into());
         }
     }
     // Plattform: Sockel ins Mainboard, RAM-Typ ableiten
@@ -220,7 +220,7 @@ pub fn extract(title: &str, description: &str) -> Extraction {
                 p.attrs.ram_kind = Some(k);
                 p.attrs.ram_kind_inferred = true;
                 p.key = format!("ram:{}:{gb}", k.lower());
-                p.label = format!("{} ({} angenommen, Plattform {})", p.label.replace(" (aus Aufzählung)", ""), k.name(), platform_socket.as_deref().unwrap_or("").to_uppercase());
+                p.label = memory::ram_label(&p.attrs);
             }
         }
     }

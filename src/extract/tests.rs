@@ -92,7 +92,8 @@ fn title_only_specs() {
 #[test]
 fn flags() {
     assert!(extract("Suche Gaming PC", "mit RTX 3060").flags.wanted);
-    assert!(extract("PC", "startet nicht, für Bastler").flags.defect);
+    assert!(extract("PC", "startet nicht").flags.defect);
+    assert!(!extract("PC", "Ideal für Bastler, ungetestet").flags.defect);
     assert!(!extract("PC", "nicht defekt, läuft super").flags.defect);
     assert!(!extract("PC", "Keine Defekte, keine Probleme").flags.defect);
     let e = extract("PC", "Ryzen 7 2700X, 32GB RAM, ohne Grafikkarte (RX 580 war früher drin)");

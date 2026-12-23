@@ -6,12 +6,6 @@ use crate::text::{Doc, Label};
 use regex::Regex;
 use std::sync::LazyLock;
 
-macro_rules! re {
-    ($s:expr) => {
-        LazyLock::new(|| Regex::new($s).unwrap())
-    };
-}
-
 pub const CHIPSETS: &[&str] = &[
     "a320", "a520", "a620", "b350", "b450", "b550", "b650", "b650e", "b840", "b850", "x370", "x470", "x570", "x670",
     "x670e", "x870", "x870e", "h55", "h57", "p55", "h61", "h67", "p67", "z68", "h77", "b75", "z77", "q77", "h81", "b85",
@@ -97,7 +91,7 @@ pub fn find_boards(doc: &Doc) -> Vec<Cand> {
             let attrs = Attrs { socket: Some(sock.clone()), partial: true, ..Default::default() };
             out.push(Cand::new(
                 doc,
-                Part::new(Category::Mainboard, format!("socket:{sock}"), format!("Mainboard Sockel {} (Chipsatz nicht angegeben)", sock.to_uppercase()), attrs),
+                Part::new(Category::Mainboard, format!("socket:{sock}"), format!("Mainboard {}", sock.to_uppercase()), attrs),
                 m.start(),
                 m.end(),
             ));
@@ -174,7 +168,7 @@ pub fn find_psus(doc: &Doc) -> Vec<Cand> {
         let label = format!(
             "Netzteil {w} W{}{}",
             rating.as_ref().map(|r| format!(" 80+ {}", crate::extract::cap(r))).unwrap_or_default(),
-            series.as_ref().map(|s| format!(" ({s})")).unwrap_or_default()
+            series.as_ref().map(|s| format!(", {s}")).unwrap_or_default()
         );
         let mut c = Cand::new(doc, Part::new(Category::Psu, format!("psu:{w}"), label, attrs), start, end);
         if doc.label_at(start) == Some(Label::Cat(Category::Psu)) {

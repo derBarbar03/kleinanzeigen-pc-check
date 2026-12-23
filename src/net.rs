@@ -17,8 +17,8 @@ pub enum FetchError {
 impl std::fmt::Display for FetchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            FetchError::Blocked(s) => write!(f, "Zugriff blockiert: {s}"),
-            FetchError::NotFound => write!(f, "nicht gefunden (404)"),
+            FetchError::Blocked(_) => write!(f, "gesperrt"),
+            FetchError::NotFound => write!(f, "nicht gefunden"),
             FetchError::Other(s) => write!(f, "{s}"),
         }
     }
@@ -80,7 +80,7 @@ impl Fetcher {
                         && !body.contains("s-card")
                         && !body.contains("viewad")
                     {
-                        return Err(FetchError::Blocked(format!("Captcha bei {url}")));
+                        return Err(FetchError::Blocked("Captcha".into()));
                     }
                     return Ok(body);
                 }
@@ -98,6 +98,6 @@ impl Fetcher {
                 }
             }
         }
-        Err(FetchError::Other(format!("Abruf fehlgeschlagen ({last_err}): {url}")))
+        Err(FetchError::Other(format!("nicht erreichbar, {last_err}")))
     }
 }

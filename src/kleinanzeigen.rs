@@ -1,6 +1,6 @@
 //! Kleinanzeigen: Suche (Kategorie PCs, Ort, Umkreis), Ergebnislisten und Anzeigenseiten auslesen.
 
-use crate::net::{FetchError, Fetcher};
+use crate::net::Fetcher;
 use regex::Regex;
 use scraper::{ElementRef, Html, Node, Selector};
 use serde::{Deserialize, Serialize};
@@ -37,7 +37,7 @@ fn sel(s: &str) -> Selector {
     Selector::parse(s).unwrap()
 }
 
-fn text_of(el: ElementRef) -> String {
+pub(crate) fn text_of(el: ElementRef) -> String {
     let t: String = el.text().collect::<Vec<_>>().join(" ");
     t.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -256,10 +256,6 @@ pub fn parse_ad_page(html: &str) -> AdDetail {
         date_text: one("#viewad-extra-info span").map(text_of).unwrap_or_default(),
         details,
     }
-}
-
-pub fn fetch_search(fetcher: &Fetcher, url: &str) -> Result<Vec<AdSummary>, FetchError> {
-    Ok(parse_search_results(&fetcher.get(url)?))
 }
 
 /// Mittelpunkt des Suchorts aus der Ergebnisseite ("lat":"48.5879","lon":"8.8793").

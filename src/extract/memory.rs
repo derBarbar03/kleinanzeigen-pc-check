@@ -6,12 +6,6 @@ use crate::text::{Doc, Label};
 use regex::Regex;
 use std::sync::LazyLock;
 
-macro_rules! re {
-    ($s:expr) => {
-        LazyLock::new(|| Regex::new($s).unwrap())
-    };
-}
-
 pub const RAM_SIZES: &[u32] = &[1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 64, 96, 128, 192, 256];
 
 static MODULES: LazyLock<Regex> = re!(r"\b(\d)\s*x\s*(\d{1,3})\s*(?:gb|g)\b");
@@ -31,6 +25,27 @@ static SODIMM: LazyLock<Regex> = re!(r"so-?dimm|sodimm|notebook[\s-]?ram|laptop[
 fn only_filler(s: &str) -> bool {
     s.split_whitespace().count() <= 6
         && s.split_whitespace().all(|w| w.chars().all(|c| c.is_alphabetic() || c == '.' || c == '-' || c == '(' || c == ')'))
+}
+
+/// "16 GB DDR4-3200, 2x8 GB"
+pub fn ram_label(a: &Attrs) -> String {
+    let mut s = format!("{} GB", a.gb.unwrap_or(0));
+    if let Some(k) = a.ram_kind {
+        s.push(' ');
+        s.push_str(k.name());
+        if let Some(m) = a.mhz {
+            s.push_str(&format!("-{m}"));
+        }
+    }
+    if let Some((n, p)) = a.modules {
+        if n > 1 {
+            s.push_str(&format!(", {n}x{p} GB"));
+        }
+    }
+    if a.sodimm {
+        s.push_str(" SO-DIMM");
+    }
+    s
 }
 
 struct RamCand {
@@ -189,12 +204,7 @@ pub fn find(doc: &Doc) -> Vec<Cand> {
         sodimm,
         ..Default::default()
     };
-    let label = format!(
-        "{gb} GB{}{}{}",
-        kind.map(|k| format!(" {}", k.name())).unwrap_or_default(),
-        mhz.map(|m| format!("-{m}")).unwrap_or_default(),
-        modules.map(|(n, p)| format!(" ({n}x{p} GB)")).unwrap_or_default()
-    );
+    let label = ram_label(&attrs);
     let key = format!("ram:{}:{gb}", kind.map(|k| k.lower()).unwrap_or("unknown"));
     let mut c = Cand::new(doc, Part::new(Category::Ram, key, label, attrs), best.pos, best.end);
     if best.labeled {

@@ -1,7 +1,8 @@
 //! eBay.de: verkaufte, gebrauchte Artikel (tatsächlich erzielte Preise).
 
 use regex::Regex;
-use scraper::{ElementRef, Html, Selector};
+use crate::kleinanzeigen::text_of;
+use scraper::{Html, Selector};
 use std::sync::LazyLock;
 
 pub fn sold_url(query: &str) -> String {
@@ -15,10 +16,6 @@ pub struct SoldItem {
     pub title: String,
     pub price: f64,
     pub sold: String,
-}
-
-fn text_of(el: ElementRef) -> String {
-    el.text().collect::<Vec<_>>().join(" ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn parse_eur(s: &str) -> Option<f64> {

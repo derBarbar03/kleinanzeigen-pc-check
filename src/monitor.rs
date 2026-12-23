@@ -31,7 +31,7 @@ pub enum Cmd {
     AnalyzeUrl(String),
     /// Preise einer Anzeige sofort abfragen (force = auch vorhandene Werte neu holen)
     RefreshAd { id: String, force: bool },
-    Settings(Settings),
+    Settings(Box<Settings>),
     ClearCache,
     Shutdown,
 }
@@ -171,7 +171,30 @@ impl State {
         if reextract {
             rec.extraction = extract(&rec.title, &rec.description);
         }
-        rec.valuation = evaluate(&rec.extraction, rec.price, rec.negotiable, &self.market, &self.settings.deal, allow_fetch);
+        let travel_cost = rec.travel.filter(|_| self.settings.travel.enabled).map(|t| self.settings.travel.round_trip_cost(&t));
+        rec.valuation = evaluate(&rec.extraction, rec.price, rec.negotiable, travel_cost, &self.market, &self.settings.deal, allow_fetch);
+    }
+
+    /// Startpunkt aus der ersten Suchseite holen, falls er noch fehlt (z.B. Link-Prüfung vor der ersten Runde).
+    fn ensure_home(&mut self) {
+        if self.home().is_some() {
+            return;
+        }
+        if let Ok(url) = self.page_url(1, None) {
+            if let Ok(html) = self.fetcher.get(&url) {
+                self.store.home = kleinanzeigen::parse_search_center(&html);
+            }
+        }
+    }
+
+    /// Alle Anzeigen mit gespeicherten Preisen neu bewerten (ohne Netzabruf), z.B. nach geänderten Einstellungen.
+    fn reevaluate_offline(&mut self) {
+        let mut ads = std::mem::take(&mut self.store.ads);
+        for rec in ads.iter_mut() {
+            self.evaluate_record(rec, false, false);
+        }
+        self.store.ads = ads;
+        self.emit(Event::Loaded(self.store.ads.clone()));
     }
 
     fn location_id(&mut self) -> Result<String, String> {
@@ -179,7 +202,7 @@ impl State {
         let need = self.location.as_ref().map(|(q, r, _)| q != &s.location || *r != s.radius_km).unwrap_or(true);
         if need {
             let (id, name) = kleinanzeigen::resolve_location(&self.fetcher, &s.location)?;
-            self.log(format!("Ort: {name} (ID {id}), Umkreis {} km", s.radius_km));
+            self.log(format!("Ort {name}, {} km", s.radius_km));
             self.location = Some((s.location.clone(), s.radius_km, id));
         }
         Ok(self.location.as_ref().unwrap().2.clone())
@@ -198,8 +221,8 @@ impl State {
         let mut new_total = 0;
         let mut total = None;
         let label = match price {
-            Some((lo, Some(hi))) => format!(" ({lo}–{hi} €)"),
-            Some((lo, None)) => format!(" (ab {lo} €)"),
+            Some((lo, Some(hi))) => format!(" {lo}–{hi} €"),
+            Some((lo, None)) => format!(" ab {lo} €"),
             None => String::new(),
         };
         for page in 1..=max_pages {
@@ -207,7 +230,7 @@ impl State {
             if self.stop_requested() {
                 break;
             }
-            self.status(format!("{}{label} – Seite {page}{}", if full { "Komplett-Durchlauf" } else { "Neue Anzeigen suchen" }, total.map(|t: usize| format!(" von {}", t.div_ceil(25).min(50))).unwrap_or_default()));
+            self.status(format!("{}{label} · Seite {page}{}", if full { "Durchlauf" } else { "Suche" }, total.map(|t: usize| format!("/{}", t.div_ceil(25).min(50))).unwrap_or_default()));
             let url = self.page_url(page, price)?;
             let html = self.fetcher.get(&url)?;
             if page == 1 {
@@ -309,11 +332,7 @@ impl State {
                 self.emit(Event::Removed(before.into_iter().filter(|id| !left.contains(id)).collect()));
             }
             self.store.last_full_scan = now;
-            self.log(format!(
-                "Komplett-Durchlauf: {} Anzeigen online{}, {new_total} neu, {gone} nicht mehr online, {pruned} alte gelöscht",
-                seen.len(),
-                total.map(|t| format!(" (Kleinanzeigen meldet {t})")).unwrap_or_default()
-            ));
+            self.log(format!("Durchlauf: {} online, {new_total} neu, {gone} offline, {pruned} gelöscht", seen.len()));
             // Status "nicht mehr online" in der Oberfläche aktualisieren
             for a in self.store.ads.iter().filter(|a| a.gone_since == Some(now)) {
                 self.emit(Event::Ad(Box::new(a.clone())));
@@ -336,7 +355,7 @@ impl State {
         let html = self.fetcher.get(&it.url)?;
         let d = kleinanzeigen::parse_ad_page(&html);
         if d.title.is_empty() && d.description.is_empty() {
-            return Err(FetchError::Other("Anzeigenseite enthält keine Anzeige (gelöscht?)".into()));
+            return Err(FetchError::Other("gelöscht".into()));
         }
         let first_seen = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
         let posted = if it.date_text.is_empty() { d.date_text.clone() } else { it.date_text.clone() };
@@ -372,22 +391,21 @@ impl State {
             }
             // Eine Anzeige braucht bis zu ~8 Preisabfragen; ohne genug Budget lieber warten, statt sie ohne Preise anzuzeigen
             if self.market.budget_left() < 8 {
-                self.log(format!("Preisabfragen dieser Runde aufgebraucht – {} Anzeigen folgen in der nächsten Runde", self.store.queue.len()));
+                self.log(format!("Abfragelimit erreicht, {} Anzeigen warten", self.store.queue.len()));
                 break;
             }
             let it = self.store.queue[0].clone();
-            self.status(format!("Lese Anzeige {}/{total}: {}", i + 1, it.title));
+            self.status(format!("Anzeige {}/{total}: {}", i + 1, it.title));
             match self.read_ad(&it, false) {
                 Ok(mut rec) => {
                     let v = &rec.valuation;
                     self.log(format!(
-                        "{} | Preis {} | Worst Case {:.0} € | möglich {:.0} €{}{}",
+                        "{} · {} · Worst Case {:.0} € · Möglich {:.0} €{}",
                         rec.title.chars().take(60).collect::<String>(),
                         rec.price.map(|p| format!("{p:.0} €")).unwrap_or_else(|| rec.price_text.clone()),
                         v.worst,
                         v.possible,
-                        if v.pending > 0 { format!(" ({} Teile folgen)", v.pending) } else { String::new() },
-                        if v.is_deal { "  ★ DEAL" } else if v.possible_deal { "  ◇ möglicher Deal" } else { "" }
+                        if v.is_deal { " · ★ Deal" } else if v.possible_deal { " · ◇ Möglicher Deal" } else { "" }
                     ));
                     if rec.valuation.is_deal && self.notify(&rec) {
                         rec.notified = true;
@@ -401,7 +419,7 @@ impl State {
                     self.store.queue.remove(0);
                 }
                 Err(e) => {
-                    self.log(format!("Anzeige {} nicht lesbar: {e}", it.id));
+                    self.log(format!("Anzeige {}: {e}", it.id));
                     self.store.queue.remove(0);
                 }
             }
@@ -436,7 +454,7 @@ impl State {
             }
             let Some(mut rec) = self.store.ads.iter().find(|a| a.id == id).cloned() else { continue };
             let (was_deal, before) = (rec.valuation.is_deal, (rec.valuation.pending, rec.valuation.stale));
-            self.status(format!("Preise auffrischen: {}", rec.title));
+            self.status(format!("Preise: {}", rec.title));
             self.evaluate_record(&mut rec, false, true);
             if (rec.valuation.pending, rec.valuation.stale) == before {
                 continue; // Budget erschöpft, nichts Neues
@@ -453,7 +471,7 @@ impl State {
     /// Preise einer einzelnen Anzeige mit Vorrang abfragen (ohne Rundenbudget).
     fn refresh_ad(&mut self, id: &str, force: bool) {
         let Some(mut rec) = self.store.ads.iter().find(|a| a.id == id).cloned() else { return };
-        self.status(format!("Preise abfragen: {}", rec.title));
+        self.status(format!("Preise: {}", rec.title));
         if force {
             let mut keys: Vec<String> = rec.extraction.parts.iter().filter_map(crate::market::query_for).map(|q| q.key).collect();
             keys.extend(crate::market::estimate_queries(&rec.extraction, !self.settings.deal.exclude_psu_case_hdd).into_iter().map(|(_, _, q)| q.key));
@@ -468,16 +486,17 @@ impl State {
         self.store.upsert(rec.clone());
         self.save();
         self.emit(Event::Ad(Box::new(rec)));
-        self.status("Preise abgefragt");
+        self.status("Preise aktualisiert");
     }
 
     fn analyze_url(&mut self, input: &str) {
         let Some(url) = kleinanzeigen::normalize_ad_url(input) else {
-            self.emit(Event::UrlError("Kein gültiger Kleinanzeigen-Link (erwartet z.B. https://www.kleinanzeigen.de/s-anzeige/…/1234567890-228-…)".into()));
+            self.emit(Event::UrlError("Kein Kleinanzeigen-Link".into()));
             return;
         };
         let id = kleinanzeigen::parse_ad_id(&url).unwrap_or_default();
-        self.status(format!("Prüfe Link: {url}"));
+        self.status("Link wird geprüft");
+        self.ensure_home();
         let summary = AdSummary { id: id.clone(), url: url.clone(), ..Default::default() };
         self.market.set_priority(true);
         let result = self.read_ad(&summary, true);
@@ -493,10 +512,7 @@ impl State {
                         rec.posted_ts = old.posted_ts;
                     }
                 }
-                if rec.location.is_empty() {
-                    rec.location = "(Ort unbekannt)".into();
-                }
-                self.log(format!("Link geprüft: {} | Worst Case {:.0} € | möglich {:.0} €", rec.title, rec.valuation.worst, rec.valuation.possible));
+                self.log(format!("Link: {} · Worst Case {:.0} € · Möglich {:.0} €", rec.title, rec.valuation.worst, rec.valuation.possible));
                 self.store.upsert(rec.clone());
                 self.save();
                 self.emit(Event::Ad(Box::new(rec)));
@@ -505,8 +521,8 @@ impl State {
                 self.stats();
             }
             Err(e) => {
-                self.emit(Event::UrlError(format!("Anzeige konnte nicht gelesen werden: {e}")));
-                self.status("Link-Prüfung fehlgeschlagen");
+                self.emit(Event::UrlError(format!("Anzeige {e}")));
+                self.status("Link fehlgeschlagen");
             }
         }
     }
@@ -521,7 +537,7 @@ impl State {
         match ureq::post(&url).send_form(&[("chat_id", s.telegram_chat.as_str()), ("text", text.as_str()), ("parse_mode", "HTML"), ("disable_web_page_preview", "true")]) {
             Ok(_) => true,
             Err(e) => {
-                self.log(format!("Telegram-Fehler: {e}"));
+                self.log(format!("Telegram: {e}"));
                 false
             }
         }
@@ -532,7 +548,7 @@ impl State {
         let full = force_full || now_ts() - self.store.last_full_scan > self.settings.full_scan_hours.max(1) as i64 * 3600;
         let n = self.scan(full)?;
         if !full {
-            self.log(format!("{n} neue Anzeigen gefunden"));
+            self.log(format!("{n} neue Anzeigen"));
         }
         // Zuerst fehlende/veraltete Preise bereits gelesener Anzeigen, dann neue Anzeigen
         self.catch_up();
@@ -543,14 +559,14 @@ impl State {
     fn reevaluate_all(&mut self) {
         self.market.reset_budget();
         let ids: Vec<String> = self.store.ads.iter().map(|a| a.id.clone()).collect();
-        self.log(format!("Bewerte {} gespeicherte Anzeigen neu …", ids.len()));
+        self.log(format!("Bewerte {} Anzeigen neu", ids.len()));
         for id in ids {
             self.poll_commands();
             if self.stop_requested() {
                 break;
             }
             let Some(mut rec) = self.store.ads.iter().find(|a| a.id == id).cloned() else { continue };
-            self.status(format!("Neu bewerten: {}", rec.title));
+            self.status(format!("Bewerten: {}", rec.title));
             if rec.travel.is_none() {
                 rec.travel = self.compute_travel(&rec);
             }
@@ -559,7 +575,7 @@ impl State {
             self.emit(Event::Ad(Box::new(rec)));
         }
         self.save();
-        self.log("Neubewertung fertig (fehlende Marktpreise werden in den nächsten Runden nachgeholt).");
+        self.log("Neubewertung fertig");
     }
 }
 
@@ -569,7 +585,7 @@ pub fn telegram_text(rec: &AdRecord, s: &Settings) -> String {
     let mut lines = vec![
         format!("<b>{}</b>", esc(&rec.title)),
         format!(
-            "Preis: {}{} | Worst Case: {:.0} € ({:+.0} €) | möglich: {:.0} €",
+            "Preis {}{} · Worst Case {:.0} € · Differenz {:+.0} € · Möglich {:.0} €",
             rec.price.map(|p| format!("{p:.0} €")).unwrap_or_else(|| rec.price_text.clone()),
             if rec.negotiable { " VB" } else { "" },
             v.worst,
@@ -579,12 +595,12 @@ pub fn telegram_text(rec: &AdRecord, s: &Settings) -> String {
     ];
     for p in &v.parts {
         if let Some(val) = p.value {
-            let mark = if p.origin == crate::valuation::Origin::Estimated { " (Schätzung)" } else { "" };
-            lines.push(format!("• {}: {:.0} €{mark}", esc(&p.label), val));
+            let mark = if p.origin == crate::valuation::Origin::Estimated { ", geschätzt" } else { "" };
+            lines.push(format!("- {}: {:.0} €{mark}", esc(&p.label), val));
         }
     }
     if let Some(t) = &rec.travel {
-        lines.push(format!("Fahrt: {:.0} km, {} – hin und zurück ca. {:.2} €", t.km, crate::travel::fmt_minutes(t.minutes), s.travel.round_trip_cost(t)));
+        lines.push(format!("Fahrt {:.0} km · {} · hin und zurück {:.2} €", t.km, crate::travel::fmt_minutes(t.minutes), s.travel.round_trip_cost(t)));
     }
     lines.push(esc(&rec.location));
     lines.push(rec.url.clone());
@@ -625,7 +641,7 @@ pub fn spawn(settings: Settings, dir: PathBuf, market: Arc<MarketService>, fetch
         st.emit(Event::Loaded(st.store.ads.clone()));
         st.stats();
         if !st.store.ads.is_empty() {
-            st.log(format!("{} gespeicherte Anzeigen geladen ({} in der Warteschlange)", st.store.ads.len(), st.store.queue.len()));
+            st.log(format!("{} Anzeigen geladen, {} in Warteschlange", st.store.ads.len(), st.store.queue.len()));
         }
         let mut next: Option<Instant> = None;
         let mut backoff = 1u32;
@@ -657,7 +673,7 @@ pub fn spawn(settings: Settings, dir: PathBuf, market: Arc<MarketService>, fetch
                     st.running = false;
                     next = None;
                     st.emit(Event::Running(false));
-                    st.status("Überwachung gestoppt");
+                    st.status("Gestoppt");
                 }
                 Some(Cmd::CheckNow) => run = Some(false),
                 Some(Cmd::FullScan) => run = Some(true),
@@ -681,8 +697,9 @@ pub fn spawn(settings: Settings, dir: PathBuf, market: Arc<MarketService>, fetch
                 Some(Cmd::Settings(s)) => {
                     *st.fetcher.delay.lock().unwrap() = (s.delay_min, s.delay_max);
                     *st.market.settings.lock().unwrap() = s.market.clone();
-                    st.settings = s;
-                    st.log("Einstellungen übernommen");
+                    st.settings = *s;
+                    st.reevaluate_offline();
+                    st.log("Einstellungen gespeichert");
                 }
                 Some(Cmd::ClearCache) => {
                     st.market.clear_cache();
@@ -703,7 +720,7 @@ pub fn spawn(settings: Settings, dir: PathBuf, market: Arc<MarketService>, fetch
                     Ok(()) => backoff = 1,
                     Err(FetchError::Blocked(e)) => {
                         backoff = (backoff * 2).min(8);
-                        st.log(format!("Zugriff blockiert ({e}) – nächste Runde in {} min", st.settings.interval_min * backoff));
+                        st.log(format!("Gesperrt, {e}, Pause {} min", st.settings.interval_min * backoff));
                     }
                     Err(e) => st.log(format!("Fehler: {e}")),
                 }
@@ -715,9 +732,9 @@ pub fn spawn(settings: Settings, dir: PathBuf, market: Arc<MarketService>, fetch
                     next = Some(Instant::now() + Duration::from_secs(mins as u64 * 60));
                     let left = st.store.queue.len();
                     st.status(format!(
-                        "Nächste Runde um {}{}",
+                        "Nächste Runde {}{}",
                         (chrono::Local::now() + chrono::Duration::minutes(mins as i64)).format("%H:%M"),
-                        if left > 0 { format!(" ({left} Anzeigen warten noch)") } else { String::new() }
+                        if left > 0 { format!(" · {left} warten") } else { String::new() }
                     ));
                 } else {
                     st.status("Bereit");

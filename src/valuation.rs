@@ -12,7 +12,7 @@ use crate::{ebay, kleinanzeigen};
 use serde::{Deserialize, Serialize};
 
 /// Bei Änderungen an der Bewertung erhöhen: gespeicherte Anzeigen werden dann beim Start neu berechnet.
-pub const VALUATION_VERSION: u32 = 3;
+pub const VALUATION_VERSION: u32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Origin {
@@ -75,11 +75,15 @@ pub struct Valuation {
     pub possible: f64,
     pub price: Option<f64>,
     pub negotiable: bool,
-    /// Worst Case minus Preis
+    /// Kosten für Hin- und Rückfahrt
+    pub travel_cost: Option<f64>,
+    /// Preis plus Fahrtkosten
+    pub price_worst: Option<f64>,
+    /// Worst Case minus Preis plus Fahrt
     pub diff: Option<f64>,
     /// Möglicher Wert minus Preis
     pub diff_possible: Option<f64>,
-    /// Worst Case / Preis
+    /// Worst Case / (Preis plus Fahrt)
     pub ratio: Option<f64>,
     /// Deal schon im Worst Case
     pub is_deal: bool,
@@ -95,54 +99,71 @@ pub struct Valuation {
     pub warnings: Vec<String>,
 }
 
+/// Kurze Übersicht der Quellen, eine Zeile je Quelle.
 fn describe(entry: &market::Entry) -> String {
-    let mut parts = Vec::new();
+    let mut lines = Vec::new();
+    let line = |name: &str, stats: &Option<market::Stats>, error: &Option<String>, unit: &str| match (stats, error) {
+        (Some(s), _) if s.low < s.high => format!("{name} {:.0} € · {} {unit} · {:.0}–{:.0} €", s.median, s.n, s.low, s.high),
+        (Some(s), _) => format!("{name} {:.0} € · {} {unit}", s.median, s.n),
+        (None, Some(e)) if e.contains("gesperrt") => format!("{name} gesperrt"),
+        (None, Some(_)) => format!("{name} nicht erreichbar"),
+        (None, None) => format!("{name} keine Treffer"),
+    };
     if entry.ka_used {
-        parts.push(match (&entry.ka, &entry.ka_error) {
-            (Some(s), _) => format!("Kleinanzeigen: {:.0} € (n={}, {:.0}–{:.0} €)", s.median, s.n, s.low, s.high),
-            (None, Some(e)) => format!("Kleinanzeigen: Fehler ({e})"),
-            (None, None) => format!("Kleinanzeigen: keine passenden Angebote ({} Treffer geprüft)", entry.ka_seen),
-        });
-    } else {
-        parts.push("Kleinanzeigen: nicht abgefragt".into());
+        lines.push(line("Kleinanzeigen", &entry.ka, &entry.ka_error, "Angebote"));
     }
     if entry.ebay_used {
-        parts.push(match (&entry.ebay, &entry.ebay_error) {
-            (Some(s), _) => format!("eBay verkauft: {:.0} € (n={}, {:.0}–{:.0} €)", s.median, s.n, s.low, s.high),
-            (None, Some(e)) => format!("eBay: Fehler ({e})"),
-            (None, None) => format!("eBay: keine passenden Verkäufe ({} Treffer geprüft)", entry.ebay_seen),
-        });
-    } else {
-        parts.push("eBay: nicht abgefragt".into());
+        lines.push(line("eBay", &entry.ebay, &entry.ebay_error, "Verkäufe"));
     }
-    parts.join(" · ")
+    if entry.stale {
+        let days = ((chrono::Utc::now().timestamp() - entry.fetched) as f64 / 86400.0).round().max(1.0);
+        lines.push(format!("Stand vor {days:.0} Tagen"));
+    }
+    lines.join("\n")
 }
 
-/// Einordnung eines erkannten Teils.
+/// Einordnung eines erkannten Teils und kurzer Hinweis.
 fn classify(p: &Part, deal: &DealSettings) -> (Origin, Option<String>) {
-    if deal.exclude_psu_case_hdd {
-        match p.category {
-            Category::Psu => return (Origin::Excluded, Some("Netzteile werden nicht eingerechnet".into())),
-            Category::Case => return (Origin::Excluded, Some("Gehäuse werden nicht eingerechnet".into())),
-            Category::Storage if p.attrs.storage_kind == Some(StorageKind::Hdd) => {
-                return (Origin::Excluded, Some("HDDs werden nicht eingerechnet".into()))
-            }
-            _ => {}
-        }
+    let excluded = deal.exclude_psu_case_hdd
+        && (matches!(p.category, Category::Psu | Category::Case) || p.category == Category::Storage && p.attrs.storage_kind == Some(StorageKind::Hdd));
+    if excluded {
+        (Origin::Excluded, None)
+    } else if p.attrs.partial {
+        (Origin::Estimated, Some("Modell unklar".into()))
+    } else if p.category == Category::Storage && p.attrs.guessed {
+        (Origin::Estimated, Some("Typ unbekannt".into()))
+    } else {
+        (Origin::Listed, None)
     }
-    if p.attrs.partial {
-        return (Origin::Estimated, Some("Modell nicht genau angegeben – Schätzung".into()));
-    }
-    if p.category == Category::Storage && p.attrs.guessed {
-        return (Origin::Estimated, Some("Speichertyp nicht angegeben (könnte auch eine HDD sein) – Schätzung".into()));
-    }
-    (Origin::Listed, None)
 }
 
-fn priced(market: &MarketService, category: Category, label: String, origin: Origin, reason: Option<String>, evidence: String, q: Option<Query>, allow_fetch: bool) -> (PartValue, bool) {
-    let mut pv = PartValue { category, label, origin, value: None, source: String::new(), detail: String::new(), note: reason, evidence, query: None, ka_url: None, ebay_url: None, stale: false };
-    let Some(q) = q else {
-        pv.source = "keine Daten – Modell zu ungenau angegeben".into();
+/// Ein zu bewertendes Teil.
+struct Item {
+    category: Category,
+    label: String,
+    origin: Origin,
+    note: Option<String>,
+    evidence: String,
+    query: Option<Query>,
+}
+
+fn priced(market: &MarketService, item: Item, allow_fetch: bool) -> (PartValue, bool) {
+    let mut pv = PartValue {
+        category: item.category,
+        label: item.label,
+        origin: item.origin,
+        value: None,
+        source: String::new(),
+        detail: String::new(),
+        note: item.note,
+        evidence: item.evidence,
+        query: None,
+        ka_url: None,
+        ebay_url: None,
+        stale: false,
+    };
+    let Some(q) = item.query else {
+        pv.source = "Modell unklar".into();
         return (pv, false);
     };
     let settings = market.settings.lock().unwrap().clone();
@@ -153,47 +174,55 @@ fn priced(market: &MarketService, category: Category, label: String, origin: Ori
         pv.ebay_url = Some(ebay::sold_url(&q.text));
     }
     pv.query = Some(q.text.clone());
-    // Der Hinweis der Suchanfrage ist genauer ("geschätzt über typisches Modell i5-8500"), außer beim Speichertyp
-    if q.note.is_some() && category != Category::Storage {
+    // Der Hinweis der Suchanfrage ist genauer ("Geschätzt über i5-8500"), außer beim Speichertyp
+    if q.note.is_some() && item.category != Category::Storage {
         pv.note = q.note.clone();
     }
     match market.lookup(&q, allow_fetch) {
         Lookup::Pending => {
-            pv.source = "Preis wird noch abgefragt (Warteschlange)".into();
+            pv.source = "Wird abgefragt".into();
             (pv, true)
         }
         Lookup::Found(entry) => {
             pv.detail = describe(&entry);
             pv.stale = entry.stale;
-            if entry.stale {
-                let days = ((chrono::Utc::now().timestamp() - entry.fetched) as f64 / 86400.0).round();
-                pv.detail = format!("{} · Stand vor {days:.0} Tagen, wird aufgefrischt", pv.detail);
-            }
             match market::choose(&entry, settings.basis) {
                 Some((v, src)) => {
                     pv.value = Some(v);
                     pv.source = src;
                 }
-                None => pv.source = "keine Daten".into(),
+                None => pv.source = "Keine Daten".into(),
             }
             (pv, false)
         }
     }
 }
 
-pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, market: &MarketService, deal: &DealSettings, allow_fetch: bool) -> Valuation {
-    let mut v = Valuation { version: VALUATION_VERSION, price, negotiable, ..Default::default() };
+/// Bewertet eine Anzeige. `travel_cost` = Kosten für Hin- und Rückfahrt; sie zählen zum Worst Case.
+pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, travel_cost: Option<f64>, market: &MarketService, deal: &DealSettings, allow_fetch: bool) -> Valuation {
+    let mut v = Valuation { version: VALUATION_VERSION, price, negotiable, travel_cost, ..Default::default() };
+    let count = |v: &mut Valuation, pv: &PartValue, pending: bool| {
+        if pending || pv.value.is_none() && pv.origin != Origin::Excluded {
+            v.no_data += 1;
+        }
+        if pending {
+            v.pending += 1;
+        }
+        if pv.stale {
+            v.stale += 1;
+        }
+    };
     for p in &e.parts {
-        let (origin, reason) = classify(p, deal);
+        let (origin, note) = classify(p, deal);
         if origin == Origin::Excluded {
             v.parts.push(PartValue {
                 category: p.category,
                 label: p.label.clone(),
                 origin,
                 value: None,
-                source: "nicht eingerechnet".into(),
+                source: "Nicht eingerechnet".into(),
                 detail: String::new(),
-                note: reason,
+                note,
                 evidence: p.evidence.clone(),
                 query: None,
                 ka_url: None,
@@ -202,20 +231,20 @@ pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, market: &M
             });
             continue;
         }
-        let (pv, pending) = priced(market, p.category, p.label.clone(), origin, reason, p.evidence.clone(), market::query_for(p), allow_fetch);
-        if pending {
+        let item = Item { category: p.category, label: p.label.clone(), origin, note, evidence: p.evidence.clone(), query: market::query_for(p) };
+        let (pv, pending) = priced(market, item, allow_fetch);
+        // Schätzungen ohne Daten zählen nicht als "ohne Daten" – sie sind ohnehin unsicher
+        if origin == Origin::Listed {
+            count(&mut v, &pv, pending);
+        } else if pending {
             v.pending += 1;
-        } else if pv.value.is_none() {
-            v.no_data += 1;
-        }
-        if pv.stale {
-            v.stale += 1;
         }
         v.parts.push(pv);
     }
     if deal.estimate_missing {
-        for (cat, label, q) in market::estimate_queries(e, !deal.exclude_psu_case_hdd) {
-            let (pv, pending) = priced(market, cat, label, Origin::Estimated, Some("Nicht in der Anzeige genannt".into()), String::new(), Some(q), allow_fetch);
+        for (category, label, q) in market::estimate_queries(e, !deal.exclude_psu_case_hdd) {
+            let item = Item { category, label, origin: Origin::Estimated, note: None, evidence: String::new(), query: Some(q) };
+            let (pv, pending) = priced(market, item, allow_fetch);
             if pending {
                 v.pending += 1;
             }
@@ -230,55 +259,63 @@ pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, market: &M
     v.possible = v.worst + sum(Origin::Estimated);
 
     let f = &e.flags;
+    let mut notes: Vec<String> = Vec::new();
     if f.wanted {
-        v.warnings.push("Gesuch – keine Verkaufsanzeige".into());
+        notes.push("Gesuch".into());
     }
     if f.trade {
-        v.warnings.push("Tauschangebot".into());
+        notes.push("Tausch".into());
     }
     if f.defect {
-        v.warnings.push(format!("Möglicherweise defekt: {}", f.defect_hint.clone().unwrap_or_default()));
-    } else if let Some(h) = &f.defect_hint {
-        v.warnings.push(format!("Hinweis prüfen: {h}"));
+        notes.push(match &f.defect_hint {
+            Some(h) => format!("Defekt: {h}"),
+            None => "Defekt".into(),
+        });
     }
     if f.integrated {
-        v.warnings.push(format!("{} – Teilewert nur bedingt aussagekräftig", f.integrated_reason.clone().unwrap_or_else(|| "Komplettgerät".into())));
+        notes.push(format!("Komplettgerät: {}", f.integrated_reason.clone().unwrap_or_default()));
     }
     if f.multi {
-        v.warnings.push("Mehrere Geräte in einer Anzeige".into());
+        notes.push("Mehrere Geräte".into());
     }
-    if !f.absent.is_empty() {
-        v.warnings.push(format!("Laut Anzeige nicht enthalten: {}", f.absent.iter().map(|c| c.name()).collect::<Vec<_>>().join(", ")));
-    }
+    // "ohne Netzteil" und "Speicher nicht angegeben" zusammen als eine Meldung
+    let mut missing: Vec<Category> = f.absent.clone();
     if f.complete_pc && !f.integrated {
         for c in [Category::Cpu, Category::Gpu, Category::Ram, Category::Storage] {
-            if e.has(c) || f.absent.contains(&c) || (c == Category::Gpu && (f.igpu || e.first(Category::Cpu).map(|p| p.label.ends_with('G')).unwrap_or(false))) {
-                continue;
+            let igpu = c == Category::Gpu && (f.igpu || e.first(Category::Cpu).map(|p| p.label.ends_with('G')).unwrap_or(false));
+            if !e.has(c) && !missing.contains(&c) && !igpu {
+                missing.push(c);
+                v.missing.push(c);
             }
-            v.missing.push(c);
         }
-        if !v.missing.is_empty() {
-            v.warnings.push(format!("Nicht angegeben: {}", v.missing.iter().map(|c| c.name()).collect::<Vec<_>>().join(", ")));
-        }
+    }
+    if !missing.is_empty() {
+        missing.sort();
+        notes.push(format!("Fehlt: {}", missing.iter().map(|c| c.name()).collect::<Vec<_>>().join(", ")));
     }
     if e.parts.is_empty() {
-        v.warnings.push("Keine Komponenten erkannt – Beschreibung ohne technische Angaben".into());
+        notes.push("Keine Teile erkannt".into());
     }
     if !f.extras.is_empty() {
-        v.warnings.push(format!("Extras (nicht bewertet): {}", f.extras.join(", ")));
+        notes.push(format!("Extras: {}", f.extras.join(", ")));
     }
+    v.warnings = notes;
+
     if let Some(p) = price {
-        v.diff = Some((v.worst - p).round() + 0.0);
+        let p_worst = p + travel_cost.unwrap_or(0.0);
+        v.price_worst = Some((p_worst * 100.0).round() / 100.0);
+        v.diff = Some((v.worst - p_worst).round() + 0.0);
         v.diff_possible = Some((v.possible - p).round() + 0.0);
-        v.ratio = if p > 0.0 { Some(((v.worst / p) * 100.0).round() / 100.0) } else { None };
+        v.ratio = if p_worst > 0.0 { Some(((v.worst / p_worst) * 100.0).round() / 100.0) } else { None };
     }
-    let core_priced = v.parts.iter().any(|p| matches!(p.origin, Origin::Listed | Origin::Estimated) && matches!(p.category, Category::Cpu | Category::Gpu) && p.value.is_some());
-    let core_listed = v.parts.iter().any(|p| p.origin == Origin::Listed && matches!(p.category, Category::Cpu | Category::Gpu) && p.value.is_some());
+    let core = |origins: &[Origin]| v.parts.iter().any(|p| origins.contains(&p.origin) && matches!(p.category, Category::Cpu | Category::Gpu) && p.value.is_some());
+    let (core_listed, core_any) = (core(&[Origin::Listed]), core(&[Origin::Listed, Origin::Estimated]));
     let blocked = f.wanted || f.trade || f.defect || f.integrated || f.multi;
     let meets = |total: f64, p: f64| total - p >= deal.min_savings_eur && (p == 0.0 || total / p >= deal.min_ratio);
-    if let (Some(p), false) = (price, blocked) {
-        v.is_deal = core_listed && meets(v.worst, p);
-        v.possible_deal = !v.is_deal && core_priced && v.possible > v.worst && meets(v.possible, p);
+    if let (Some(p), Some(pw), false) = (price, v.price_worst, blocked) {
+        // Worst Case: genannte Teile gegen Preis plus Fahrt; Möglich: mit Schätzungen gegen den reinen Preis
+        v.is_deal = core_listed && meets(v.worst, pw);
+        v.possible_deal = !v.is_deal && core_any && meets(v.possible, p);
     }
     v
 }
@@ -314,7 +351,7 @@ mod tests {
             ("socket:am4", 70.0),
         ]);
         let e = extract("Gaming PC", "CPU: Ryzen 5 5600X\nGPU: RTX 3070\nRAM: 16GB DDR4\nSSD: 1TB NVMe\nHDD: 2TB\nNetzteil: 650W be quiet\nGehäuse: Fractal Meshify C");
-        let v = evaluate(&e, Some(400.0), false, &m, &DealSettings::default(), false);
+        let v = evaluate(&e, Some(400.0), false, None, &m, &DealSettings::default(), false);
         // Netzteil, Gehäuse, HDD nicht eingerechnet; Mainboard nur geschätzt
         assert_eq!(v.worst, 540.0);
         assert_eq!(v.possible, 610.0);
@@ -323,6 +360,11 @@ mod tests {
         let est = v.parts.iter().find(|p| p.origin == Origin::Estimated).unwrap();
         assert_eq!(est.category, Category::Mainboard);
         assert!(v.is_deal);
+        // Fahrtkosten zählen zum Worst Case
+        let v2 = evaluate(&e, Some(400.0), false, Some(60.0), &m, &DealSettings::default(), false);
+        assert_eq!((v2.price_worst, v2.diff), (Some(460.0), Some(80.0)));
+        assert!(!v2.is_deal && v2.possible_deal);
+        assert!(v.warnings.iter().all(|w| !w.contains('(')));
         // Links zu den Suchen, auch ohne Treffer
         let gpu = v.parts.iter().find(|p| p.category == Category::Gpu).unwrap();
         assert!(gpu.ka_url.as_deref().unwrap().contains("/rtx-3070/k0c225"));
@@ -333,7 +375,7 @@ mod tests {
     fn possible_deal_only_with_estimates() {
         let m = market(&[("intel:i5-8500", 40.0), ("ram:ddr4:16", 80.0), ("storage:ssd:500", 50.0), ("socket:lga1151v2", 90.0)]);
         let e = extract("Office PC", "Intel Core i5 der 8. Generation, 16GB RAM, 500GB SSD");
-        let v = evaluate(&e, Some(60.0), false, &m, &DealSettings::default(), false);
+        let v = evaluate(&e, Some(60.0), false, None, &m, &DealSettings::default(), false);
         // CPU-Modell unbekannt -> Schätzung; Worst Case nur RAM + SSD
         assert_eq!(v.worst, 130.0);
         assert_eq!(v.possible, 260.0);
@@ -344,7 +386,7 @@ mod tests {
     fn no_data_shows_links() {
         let m = market(&[]);
         let e = extract("PC", "RTX 3070");
-        let v = evaluate(&e, Some(100.0), false, &m, &DealSettings::default(), false);
+        let v = evaluate(&e, Some(100.0), false, None, &m, &DealSettings::default(), false);
         let gpu = &v.parts[0];
         assert!(gpu.value.is_none() && gpu.ka_url.is_some() && gpu.ebay_url.is_some());
     }

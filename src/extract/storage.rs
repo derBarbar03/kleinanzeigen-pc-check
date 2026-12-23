@@ -6,12 +6,6 @@ use crate::text::{upgrade_context, Doc, Label};
 use regex::Regex;
 use std::sync::LazyLock;
 
-macro_rules! re {
-    ($s:expr) => {
-        LazyLock::new(|| Regex::new($s).unwrap())
-    };
-}
-
 static SUBSET: LazyLock<Regex> = re!(r"(davon|insgesamt|gesamt|total|zusammen|summe|~|ca\.|bestehend aus|aufgeteilt)\s*[:(]?\s*$");
 static TIMES: LazyLock<Regex> = re!(r"\b([2-8])\s*x\b");
 static CAP: LazyLock<Regex> = re!(r"\b(?:(\d)\s*x\s*)?(\d+(?:[.,]\d+)?)\s*(tb|gb|terabyte|gigabyte)\b");
@@ -145,7 +139,7 @@ pub fn find(doc: &Doc) -> Vec<Cand> {
         let gb = gb.round() as u32;
         let cap = if gb >= 1000 { format!("{} TB", fmt_tb(gb)) } else { format!("{gb} GB") };
         let attrs = Attrs { gb: Some(gb), storage_kind: Some(kind), guessed, ..Default::default() };
-        let lab = format!("{cap} {}{}", kind.name(), if guessed { " (Typ angenommen)" } else { "" });
+        let lab = format!("{cap} {}", if guessed { "SSD" } else { kind.name() });
         for i in 0..count {
             let mut cand = Cand::new(doc, Part::new(Category::Storage, format!("storage:{:?}:{gb}", kind).to_lowercase(), lab.clone(), attrs.clone()), s, e);
             cand.multi = i > 0 || count > 1;

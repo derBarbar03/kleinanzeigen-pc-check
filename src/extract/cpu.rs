@@ -7,12 +7,6 @@ use crate::text::{Doc, Label};
 use regex::Regex;
 use std::sync::LazyLock;
 
-macro_rules! re {
-    ($s:expr) => {
-        LazyLock::new(|| Regex::new($s).unwrap())
-    };
-}
-
 static INTEL_CORE: LazyLock<Regex> = re!(r"\b(?:intel\s*)?(?:core\s*)?i([3579])\s*-?\s*(\d{3,5})([a-z]{0,2}\d?)\b");
 static INTEL_GEN_A: LazyLock<Regex> =
     re!(r"\bi([3579])\b[^\n\d]{0,25}?\b(\d{1,2})\s*\.?\s*(?:gen\b|generation|generationen|th\b|nd\b|rd\b)");
@@ -408,7 +402,7 @@ pub fn find(doc: &Doc) -> Vec<Cand> {
             Some(md) => format!("intel:{fam}-{md}"),
             None => format!("intel:{fam}"),
         };
-        let label = format!("Intel {}{}", capitalize(fam), model.map(|m| format!(" {}", m.to_uppercase())).unwrap_or_default());
+        let label = format!("Intel {}{}", crate::extract::cap(fam), model.map(|m| format!(" {}", m.to_uppercase())).unwrap_or_default());
         push(m, Part::new(Category::Cpu, key, label, attrs), &mut out);
     }
 
@@ -432,7 +426,7 @@ pub fn find(doc: &Doc) -> Vec<Cand> {
                 };
                 push(
                     m,
-                    Part::new(Category::Cpu, format!("intel:i{tier}-gen{gen}"), format!("Intel Core i{tier} ({gen}. Gen, Modell nicht angegeben)"), attrs),
+                    Part::new(Category::Cpu, format!("intel:i{tier}-gen{gen}"), format!("Intel Core i{tier} {gen}. Gen"), attrs),
                     &mut out,
                 );
             }
@@ -452,8 +446,8 @@ pub fn find(doc: &Doc) -> Vec<Cand> {
                 ..Default::default()
             };
             let (key, label) = match series {
-                Some(s) => (format!("amd:ryzen-{tier}-s{s}"), format!("AMD Ryzen {tier} ({s}er Serie, Modell nicht angegeben)")),
-                None => (format!("amd:ryzen-{tier}"), format!("AMD Ryzen {tier} (Modell nicht angegeben)")),
+                Some(s) => (format!("amd:ryzen-{tier}-s{s}"), format!("AMD Ryzen {tier} {s}er")),
+                None => (format!("amd:ryzen-{tier}"), format!("AMD Ryzen {tier}")),
             };
             push(m, Part::new(Category::Cpu, key, label, attrs), &mut out);
         }
@@ -461,7 +455,7 @@ pub fn find(doc: &Doc) -> Vec<Cand> {
             let m = c.get(0).unwrap();
             let tier = c.get(1).or(c.get(2)).unwrap().as_str();
             let attrs = Attrs { brand: Some("intel".into()), family: Some("core".into()), tier: tier.parse().ok(), partial: true, ..Default::default() };
-            push(m, Part::new(Category::Cpu, format!("intel:i{tier}"), format!("Intel Core i{tier} (Modell nicht angegeben)"), attrs), &mut out);
+            push(m, Part::new(Category::Cpu, format!("intel:i{tier}"), format!("Intel Core i{tier}"), attrs), &mut out);
         }
     }
     // Label "CPU:" verstärkt
@@ -474,12 +468,4 @@ pub fn find(doc: &Doc) -> Vec<Cand> {
         }
     }
     out
-}
-
-fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
-    }
 }

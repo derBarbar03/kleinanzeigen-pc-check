@@ -6,12 +6,6 @@ use crate::text::{Doc, Label};
 use regex::Regex;
 use std::sync::LazyLock;
 
-macro_rules! re {
-    ($s:expr) => {
-        LazyLock::new(|| Regex::new($s).unwrap())
-    };
-}
-
 static NV: LazyLock<Regex> =
     re!(r"\b(?:nvidia\s*)?(?:geforce\s*)?(rtx|gtx|gts|gt)\s*-?\s*(\d{3,4})\s*(ti\s*super|super|ti|ultra|se)?\b");
 static NV_BARE: LazyLock<Regex> =
@@ -43,7 +37,7 @@ fn valid_nv(fam: &str, num: &str) -> bool {
         "rtx" => num.len() == 4 && (b'2'..=b'5').contains(&b[0]) && b[1] == b'0' && (b'5'..=b'9').contains(&b[2]) && b[3] == b'0',
         "gtx" => {
             let n: u32 = num.parse().unwrap_or(0);
-            (n % 10 == 0) && ((450..=790).contains(&n) && n % 100 >= 50 || (950..=980).contains(&n) || (1050..=1080).contains(&n) || n == 1650 || n == 1660)
+            n.is_multiple_of(10) && ((450..=790).contains(&n) && n % 100 >= 50 || (950..=980).contains(&n) || (1050..=1080).contains(&n) || n == 1650 || n == 1660)
         }
         "gt" => matches!(num, "210" | "220" | "240" | "430" | "440" | "520" | "610" | "620" | "630" | "640" | "710" | "720" | "730" | "740" | "1030"),
         "gts" => matches!(num, "250" | "450"),
@@ -53,9 +47,9 @@ fn valid_nv(fam: &str, num: &str) -> bool {
 
 fn valid_amd(n: u32) -> bool {
     matches!(n, 460 | 470 | 480 | 550 | 560 | 570 | 580 | 590 | 640)
-        || (5300..=5700).contains(&n) && n % 100 == 0
-        || (6300..=6950).contains(&n) && n % 50 == 0
-        || (7600..=7900).contains(&n) && n % 100 == 0
+        || (5300..=5700).contains(&n) && n.is_multiple_of(100)
+        || (6300..=6950).contains(&n) && n.is_multiple_of(50)
+        || (7600..=7900).contains(&n) && n.is_multiple_of(100)
         || matches!(n, 9060 | 9070)
 }
 
@@ -64,11 +58,9 @@ fn suffix_norm(s: &str) -> String {
     s
 }
 
+/// "ti super" -> "Ti Super", "se" -> "SE"
 fn title_case(s: &str) -> String {
-    s.split(' ')
-        .map(|w| if w.len() <= 3 && w != "ultra" { w.to_uppercase() } else { crate::extract::cap(w) })
-        .collect::<Vec<_>>()
-        .join(" ")
+    s.split(' ').map(|w| if w == "se" { "SE".to_string() } else { crate::extract::cap(w) }).collect::<Vec<_>>().join(" ")
 }
 
 pub fn has_igpu_hint(doc: &Doc) -> bool {

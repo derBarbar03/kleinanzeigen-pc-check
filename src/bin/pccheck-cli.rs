@@ -5,7 +5,7 @@ use std::io::Read;
 fn print_extraction(title: &str, desc: &str) {
     let e = extract(title, desc);
     for p in &e.parts {
-        println!("    {:<9} {:<55} [{}]  « {} »", p.category.short(), p.label, p.key, p.evidence.chars().take(70).collect::<String>());
+        println!("    {:<9} {:<55} [{}]  \"{}\"", p.category.short(), p.label, p.key, p.evidence.chars().take(70).collect::<String>());
     }
     let f = &e.flags;
     let mut fl = vec![];
@@ -13,7 +13,7 @@ fn print_extraction(title: &str, desc: &str) {
     if f.bundle { fl.push("bundle".into()); }
     if f.wanted { fl.push("GESUCH".into()); }
     if f.trade { fl.push("TAUSCH".into()); }
-    if f.defect { fl.push(format!("DEFEKT? ({})", f.defect_hint.clone().unwrap_or_default())); }
+    if f.defect { fl.push(format!("Defekt: {}", f.defect_hint.clone().unwrap_or_default())); }
     if f.integrated { fl.push(format!("integriert: {}", f.integrated_reason.clone().unwrap_or_default())); }
     if f.multi { fl.push("mehrere".into()); }
     if f.igpu { fl.push("iGPU".into()); }
@@ -48,15 +48,14 @@ fn main() {
             let raw = std::fs::read_to_string(&args[2]).expect("Datei");
             let ads: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
             let fetcher = std::sync::Arc::new(pc_check::net::Fetcher::new((2.5, 4.5)));
-            let mut ms = pc_check::market::MarketSettings::default();
-            ms.use_ebay = std::env::var("NO_EBAY").is_err();
+            let ms = pc_check::market::MarketSettings { use_ebay: std::env::var("NO_EBAY").is_err(), ..Default::default() };
             let market = pc_check::market::MarketService::new(fetcher, ms, args.get(4).map(std::path::PathBuf::from));
             let deal = pc_check::valuation::DealSettings::default();
             for a in ads.iter().filter(|a| a["id"].as_str() == Some(args[3].as_str()) || args[3] == "all") {
                 let title = a["title"].as_str().unwrap_or("");
                 let (price, vb) = pc_check::kleinanzeigen::parse_price(a["price"].as_str().unwrap_or(""));
                 let e = extract(title, a["description"].as_str().unwrap_or(""));
-                let v = pc_check::valuation::evaluate(&e, price, vb, &market, &deal, true);
+                let v = pc_check::valuation::evaluate(&e, price, vb, None, &market, &deal, true);
                 println!("== {title} | Preis {:?}", price);
                 for p in &v.parts {
                     println!("  {:?} {:<52} {:>8}  {}  [{}]", p.origin, p.label, p.value.map(|x| format!("{x:.0} €")).unwrap_or("–".into()), p.source, p.query.clone().unwrap_or_default());
@@ -109,9 +108,14 @@ fn main() {
                     Ok(pc_check::monitor::Event::UrlError(e)) => { println!("FEHLER: {e}"); break }
                     Ok(pc_check::monitor::Event::Select(id)) => {
                         if let Some(a) = last.as_ref().filter(|a| a.id == id) {
-                            println!("Ausgewählt: {} | {} | Worst Case {:.0} € | möglich {:.0} €", a.id, a.location, a.valuation.worst, a.valuation.possible);
-                            if let Some(t) = a.travel { println!("Fahrt: {:.1} km, {:.0} min (Routing: {}) | hin und zurück {:.2} €", t.km, t.minutes, t.routed, s.travel.round_trip_cost(&t)); }
-                            for p in &a.valuation.parts { println!("  {:?} {} = {:?} [{}]", p.origin, p.label, p.value, p.ka_url.clone().unwrap_or_default()); }
+                            let v = &a.valuation;
+                            println!("{} · {} · Preis {:?} · mit Fahrt {:?} · Worst Case {:.0} € · Differenz {:?} · Möglich {:.0} €", a.id, a.location, v.price, v.price_worst, v.worst, v.diff, v.possible);
+                            if let Some(t) = a.travel { println!("Fahrt {:.1} km · {:.0} min · Route {} · hin und zurück {:.2} €", t.km, t.minutes, t.routed, s.travel.round_trip_cost(&t)); }
+                            for w in &v.warnings { println!("  ! {w}"); }
+                            for p in &v.parts {
+                                println!("  {:?} {} = {:?} · {} · {}", p.origin, p.label, p.value, p.source, p.note.clone().unwrap_or_default());
+                                for l in p.detail.lines() { println!("      {l}"); }
+                            }
                         }
                         break;
                     }
