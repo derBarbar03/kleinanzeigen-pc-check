@@ -135,8 +135,8 @@ Anzeigen, den RAM in 62 und den Speicher in 57. Die übrigen Anzeigen enthalten 
 
 ## Design
 
-Die Oberfläche folgt dem Steam-Theme **Minimal Dark** von SaiyajinK im Millennium-Look: fast schwarze Flächen, eckige Kanten,
-1-px-Linien und eine Akzentfarbe. Wie im Theme kommt der Akzent aus der Windows-Akzentfarbe; ohne sie gilt Orange. In den
+Die Oberfläche folgt dem Steam-Theme **Minimal Dark** von SaiyajinK im Millennium-Look: fast schwarze Flächen, 1-px-Linien,
+Ecken mit 5 px und eine Akzentfarbe, die bei Hover Rahmen und Text färbt. Wie im Theme kommt der Akzent aus der Windows-Akzentfarbe; ohne sie gilt Orange. In den
 Einstellungen unter **Darstellung** lässt sich eine eigene Farbe wählen. Als Schrift nutzt die App Segoe UI, wenn vorhanden.
 Farben und Stil stehen gesammelt in `src/theme.rs`, die Regeln als Skill in `.claude/skills/minimal-dark-design`.
 

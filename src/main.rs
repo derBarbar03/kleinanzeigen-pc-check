@@ -18,7 +18,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
 mod theme;
-use theme::{BLUE, GREEN, RED, YELLOW as AMBER};
+use theme::{BLUE, PROGRESS as GREEN, RED, YELLOW as AMBER};
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
@@ -235,12 +235,13 @@ impl App {
     /// Leiste oben: Aktionen links, Link-Prüfung rechts
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            // Hauptaktion: Starten in Läuft-Grün, Stoppen in Rot
             if self.running {
-                if ui.button("Überwachung stoppen").clicked() {
+                if theme::action_button(ui, "Überwachung stoppen", RED).clicked() {
                     self.worker.abort.store(true, Ordering::SeqCst);
                     self.send(Cmd::Stop);
                 }
-            } else if ui.add(egui::Button::new(RichText::new("Überwachung starten").color(theme::TEXT_STRONG)).stroke(egui::Stroke::new(1.0, self.accent))).clicked() {
+            } else if theme::action_button(ui, "Überwachung starten", theme::RUNNING).clicked() {
                 self.send(Cmd::Start);
             }
             if ui.add_enabled(!self.busy, egui::Button::new("Jetzt prüfen")).on_hover_text("Neueste Anzeigen abrufen").clicked() {
@@ -275,11 +276,11 @@ impl App {
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         ui.add_space(18.0);
         ui.horizontal(|ui| {
-            ui.add_space(14.0);
+            ui.add_space(6.0);
             ui.label(RichText::new("PC-Check").size(17.0).strong().color(self.accent));
         });
         ui.horizontal(|ui| {
-            ui.add_space(14.0);
+            ui.add_space(6.0);
             ui.label(RichText::new(format!("{} · {} km", self.settings.location, self.settings.radius_km)).small().color(theme::TEXT_MUTED));
         });
         ui.add_space(14.0);
@@ -295,7 +296,7 @@ impl App {
         let possible = online.iter().filter(|a| a.valuation.possible_deal).count();
         let count = |ui: &mut egui::Ui, n: usize, text: &str, color: Color32| {
             ui.horizontal(|ui| {
-                ui.add_space(14.0);
+                ui.add_space(6.0);
                 ui.label(RichText::new(n.to_string()).strong().color(color));
                 ui.label(RichText::new(text).color(theme::TEXT_MUTED));
             });
@@ -306,7 +307,7 @@ impl App {
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(12.0);
             ui.horizontal_wrapped(|ui| {
-                ui.add_space(14.0);
+                ui.add_space(6.0);
                 if self.busy {
                     ui.spinner();
                 }
@@ -335,6 +336,9 @@ impl App {
         let title_w = (ui.available_width() - 470.0).max(260.0);
         // Text in der Liste nicht markierbar, sonst schluckt die Textauswahl den Klick auf die Zeile
         ui.style_mut().interaction.selectable_labels = false;
+        // Hover wie im Theme als Ausblend-Verlauf statt fester Fläche
+        ui.visuals_mut().table.hovered_row_fill = Some(Color32::TRANSPARENT);
+        let clip = ui.clip_rect();
         TableBuilder::new(ui)
             .striped(true)
             .resizable(true)
@@ -355,7 +359,7 @@ impl App {
                     ("Status", ""),
                 ] {
                     h.col(|ui| {
-                        let r = ui.strong(t);
+                        let r = ui.label(RichText::new(t).color(theme::TEXT_STRONG));
                         if !tip.is_empty() {
                             r.on_hover_text(tip);
                         }
@@ -367,10 +371,21 @@ impl App {
                     let a = &rows[row.index()];
                     let v = &a.valuation;
                     row.set_selected(self.selected.as_deref() == Some(a.id.as_str()));
+                    // Platz für den Hover-Verlauf unter dem Zeileninhalt reservieren
+                    let mut fade_slot = None;
                     row.col(|ui| {
+                        fade_slot = Some((ui.painter().with_clip_rect(clip), ui.painter().add(egui::Shape::Noop)));
                         ui.vertical(|ui| {
                             let t = RichText::new(&a.title).strong();
-                            ui.label(if v.is_deal { t.color(GREEN) } else if v.possible_deal { t.color(BLUE) } else { t });
+                            ui.label(if a.gone_since.is_some() {
+                                t.color(theme::TEXT_MUTED)
+                            } else if v.is_deal {
+                                t.color(GREEN)
+                            } else if v.possible_deal {
+                                t.color(BLUE)
+                            } else {
+                                t
+                            });
                             ui.label(RichText::new(format!("{} · {}", a.location, a.posted)).small().weak());
                         });
                     });
@@ -398,7 +413,11 @@ impl App {
                     row.col(|ui| {
                         status_label(ui, a);
                     });
-                    if row.response().clicked() {
+                    let resp = row.response();
+                    if let (Some((painter, idx)), true) = (fade_slot, resp.hovered()) {
+                        painter.set(idx, theme::fade_mesh(resp.rect, theme::SURFACE));
+                    }
+                    if resp.clicked() {
                         clicked = Some(a.id.clone());
                     }
                 });
@@ -426,7 +445,7 @@ impl App {
             ui.label(RichText::new(format!("{} · {} · gefunden {}", a.location, a.posted, fmt_seen(&a.first_seen))).weak());
             ui.horizontal(|ui| {
                 ui.hyperlink_to("Anzeige öffnen ->", &a.url);
-                if ui.button("Preise neu abfragen").clicked() {
+                if theme::action_button(ui, "Preise neu abfragen", BLUE).clicked() {
                     self.send(Cmd::RefreshAd { id: a.id.clone(), force: true });
                     self.status = "Preise werden abgefragt".into();
                 }
@@ -500,7 +519,7 @@ impl App {
             // Aktionen als breite, flache Schaltflächen
             ui.horizontal(|ui| {
                 let w = ((ui.available_width() - 3.0 * ui.spacing().item_spacing.x) / 4.0).clamp(120.0, 260.0);
-                if theme::wide_button(ui, "Speichern", w).clicked() {
+                if theme::action_button_sized(ui, "Speichern", self.accent, Some(w)).clicked() {
                     self.settings = self.edit.clone();
                     self.settings.save(&self.dir);
                     self.send(Cmd::Settings(Box::new(self.settings.clone())));
@@ -890,9 +909,9 @@ fn travel_view(ui: &mut egui::Ui, a: &AdRecord, ts: &TravelSettings, home: Optio
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_events();
-        let bar = egui::Frame::new().fill(theme::BAR).inner_margin(egui::Margin::symmetric(10, 7));
+        let bar = egui::Frame::new().fill(theme::BAR).inner_margin(egui::Margin::symmetric(10, 6));
         egui::Panel::top("top").frame(bar).show(ui, |ui| self.top_bar(ui));
-        let side = egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin { left: 0, right: 8, top: 0, bottom: 0 });
+        let side = egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::symmetric(8, 0));
         egui::Panel::left("nav").frame(side).resizable(false).exact_size(200.0).show(ui, |ui| self.sidebar(ui));
         if self.tab == Tab::Ads {
             let detail = egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin { left: 14, right: 10, top: 14, bottom: 10 });
