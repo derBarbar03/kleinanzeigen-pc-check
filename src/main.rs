@@ -17,11 +17,8 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
-const GREEN: Color32 = Color32::from_rgb(46, 160, 87);
-const RED: Color32 = Color32::from_rgb(210, 70, 60);
-const AMBER: Color32 = Color32::from_rgb(214, 158, 46);
-/// Schätzungen und mögliche Deals
-const BLUE: Color32 = Color32::from_rgb(110, 160, 230);
+mod theme;
+use theme::{BLUE, GREEN, RED, YELLOW as AMBER};
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
@@ -107,6 +104,7 @@ struct App {
     stats: Stats,
     /// Eingabe Startpunkt Breite, Länge
     home_text: [String; 2],
+    accent: Color32,
     // Text prüfen
     a_title: String,
     a_price: String,
@@ -125,12 +123,15 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
         let worker = monitor::spawn(settings.clone(), dir.clone(), market.clone(), fetcher, repaint);
-        cc.egui_ctx.all_styles_mut(|style| style.spacing.item_spacing = egui::vec2(8.0, 6.0));
+        let accent = theme::accent(settings.accent);
+        theme::install_fonts(&cc.egui_ctx);
+        theme::apply(&cc.egui_ctx, accent);
         if settings.autostart {
             let _ = worker.tx.send(Cmd::Start);
         }
         App {
             dir,
+            accent,
             home_text: [coord_text(settings.travel.home_lat), coord_text(settings.travel.home_lon)],
             edit: settings.clone(),
             settings,
@@ -231,17 +232,15 @@ impl App {
         v
     }
 
+    /// Leiste oben: Aktionen links, Link-Prüfung rechts
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading(RichText::new("PC-Check").strong());
-            ui.label(RichText::new(format!("{} · {} km", self.settings.location, self.settings.radius_km)).weak());
-            ui.separator();
             if self.running {
                 if ui.button("Überwachung stoppen").clicked() {
                     self.worker.abort.store(true, Ordering::SeqCst);
                     self.send(Cmd::Stop);
                 }
-            } else if ui.button(RichText::new("Überwachung starten").strong()).clicked() {
+            } else if ui.add(egui::Button::new(RichText::new("Überwachung starten").color(theme::TEXT_STRONG)).stroke(egui::Stroke::new(1.0, self.accent))).clicked() {
                 self.send(Cmd::Start);
             }
             if ui.add_enabled(!self.busy, egui::Button::new("Jetzt prüfen")).on_hover_text("Neueste Anzeigen abrufen").clicked() {
@@ -253,40 +252,66 @@ impl App {
             if ui.add_enabled(!self.busy, egui::Button::new("Alle neu bewerten")).on_hover_text("Erkennung und Preise neu berechnen").clicked() {
                 self.send(Cmd::Reevaluate);
             }
-            if self.busy {
-                ui.spinner();
-                if ui.small_button("Abbrechen").clicked() {
-                    self.worker.abort.store(true, Ordering::SeqCst);
-                }
+            if self.busy && ui.button("Abbrechen").clicked() {
+                self.worker.abort.store(true, Ordering::SeqCst);
             }
-            ui.label(&self.status);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let go = ui.button("Bewerten").clicked();
+                let resp = ui.add(egui::TextEdit::singleline(&mut self.url_input).hint_text("Kleinanzeigen-Link einfügen").desired_width(340.0));
+                let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if (go || enter) && !self.url_input.trim().is_empty() {
+                    self.send(Cmd::AnalyzeUrl(self.url_input.trim().to_string()));
+                    self.url_error = None;
+                    self.status = "Link wird geprüft".into();
+                }
+                if let Some(e) = &self.url_error {
+                    ui.label(RichText::new(e).color(RED));
+                }
+            });
+        });
+    }
+
+    /// Seitenleiste wie in Millennium: Name in Akzentfarbe, Navigation, Zähler, Status
+    fn sidebar(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(18.0);
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            ui.label(RichText::new("PC-Check").size(17.0).strong().color(self.accent));
         });
         ui.horizontal(|ui| {
-            for (t, name) in [(Tab::Ads, "Anzeigen"), (Tab::Analyze, "Text prüfen"), (Tab::Settings, "Einstellungen"), (Tab::Log, "Protokoll")] {
-                if ui.selectable_label(self.tab == t, name).clicked() {
-                    self.tab = t;
+            ui.add_space(14.0);
+            ui.label(RichText::new(format!("{} · {} km", self.settings.location, self.settings.radius_km)).small().color(theme::TEXT_MUTED));
+        });
+        ui.add_space(14.0);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for (t, name) in [(Tab::Ads, "Anzeigen"), (Tab::Analyze, "Text prüfen"), (Tab::Settings, "Einstellungen"), (Tab::Log, "Protokoll")] {
+            if theme::nav_item(ui, self.tab == t, name, self.accent).clicked() {
+                self.tab = t;
+            }
+        }
+        ui.add_space(18.0);
+        let online: Vec<&AdRecord> = self.ads.iter().filter(|a| a.gone_since.is_none()).collect();
+        let deals = online.iter().filter(|a| a.valuation.is_deal).count();
+        let possible = online.iter().filter(|a| a.valuation.possible_deal).count();
+        let count = |ui: &mut egui::Ui, n: usize, text: &str, color: Color32| {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.label(RichText::new(n.to_string()).strong().color(color));
+                ui.label(RichText::new(text).color(theme::TEXT_MUTED));
+            });
+        };
+        count(ui, online.len(), "online", theme::TEXT);
+        count(ui, deals, "Deals", GREEN);
+        count(ui, possible, "Mögliche Deals", BLUE);
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.add_space(12.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(14.0);
+                if self.busy {
+                    ui.spinner();
                 }
-            }
-            ui.separator();
-            let online: Vec<&AdRecord> = self.ads.iter().filter(|a| a.gone_since.is_none()).collect();
-            let deals = online.iter().filter(|a| a.valuation.is_deal).count();
-            let possible = online.iter().filter(|a| a.valuation.possible_deal).count();
-            ui.label(format!("{} online", online.len()));
-            ui.label(RichText::new(format!("{deals} Deals")).color(GREEN).strong());
-            if possible > 0 {
-                ui.label(RichText::new(format!("{possible} mögliche")).color(BLUE));
-            }
-            ui.separator();
-            let resp = ui.add(egui::TextEdit::singleline(&mut self.url_input).hint_text("Kleinanzeigen-Link").desired_width(320.0));
-            let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (ui.button("Bewerten").clicked() || enter) && !self.url_input.trim().is_empty() {
-                self.send(Cmd::AnalyzeUrl(self.url_input.trim().to_string()));
-                self.url_error = None;
-                self.status = "Link wird geprüft".into();
-            }
-            if let Some(e) = &self.url_error {
-                ui.label(RichText::new(e).color(RED));
-            }
+                ui.label(RichText::new(&self.status).small().color(theme::TEXT_MUTED));
+            });
         });
     }
 
@@ -472,26 +497,30 @@ impl App {
 
     fn settings_tab(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
-            settings_grid(&mut self.edit, &mut self.home_text, ui);
-            ui.add_space(10.0);
+            // Aktionen als breite, flache Schaltflächen
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Speichern").strong()).clicked() {
+                let w = ((ui.available_width() - 3.0 * ui.spacing().item_spacing.x) / 4.0).clamp(120.0, 260.0);
+                if theme::wide_button(ui, "Speichern", w).clicked() {
                     self.settings = self.edit.clone();
                     self.settings.save(&self.dir);
                     self.send(Cmd::Settings(Box::new(self.settings.clone())));
+                    self.accent = theme::accent(self.settings.accent);
+                    theme::apply(ui.ctx(), self.accent);
                     self.status = "Einstellungen gespeichert".into();
                 }
-                if ui.button("Verwerfen").clicked() {
+                if theme::wide_button(ui, "Verwerfen", w).clicked() {
                     self.edit = self.settings.clone();
                     self.home_text = [coord_text(self.edit.travel.home_lat), coord_text(self.edit.travel.home_lon)];
                 }
-                if ui.button("Preis-Cache leeren").clicked() {
+                if theme::wide_button(ui, "Preis-Cache leeren", w).clicked() {
                     self.send(Cmd::ClearCache);
                 }
-                if ui.button("Datenordner öffnen").clicked() {
+                if theme::wide_button(ui, "Datenordner öffnen", w).clicked() {
                     let _ = open::that(&self.dir);
                 }
             });
+            ui.add_space(12.0);
+            settings_grid(&mut self.edit, &mut self.home_text, self.accent, ui);
             ui.add_space(8.0);
             let st = &self.stats;
             ui.label(format!("Anzeigen: {} online · {} offline · {} in Warteschlange · {}", st.ads, st.gone, st.queue, kb(st.store_bytes)));
@@ -521,10 +550,15 @@ fn coord_text(v: Option<f64>) -> String {
     v.map(|x| x.to_string().replace('.', ",")).unwrap_or_default()
 }
 
-fn settings_grid(s: &mut Settings, home: &mut [String; 2], ui: &mut egui::Ui) {
-    egui::Grid::new("settings").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: &mut egui::Ui) {
+    egui::Grid::new("settings").num_columns(2).spacing([24.0, 8.0]).min_col_width(220.0).show(ui, |ui| {
         let head = |ui: &mut egui::Ui, t: &str| {
-            ui.strong(t);
+            // Leerzeile als Abstand vor jedem weiteren Abschnitt: add_space ist im Grid nicht erlaubt
+            if t != "Suche" {
+                ui.label("");
+                ui.end_row();
+            }
+            theme::section_title(ui, t, accent);
             ui.end_row();
         };
         head(ui, "Suche");
@@ -628,6 +662,19 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], ui: &mut egui::Ui) {
         ui.end_row();
         ui.label("Mindestfaktor");
         ui.add(dec(&mut s.deal.min_ratio, 2).range(1.0..=5.0).speed(0.01)).on_hover_text("Worst Case geteilt durch Preis und Fahrt");
+        ui.end_row();
+
+        head(ui, "Darstellung");
+        ui.label("Akzentfarbe");
+        ui.horizontal(|ui| {
+            let mut system = s.accent.is_none();
+            if ui.checkbox(&mut system, "Windows-Farbe").changed() {
+                s.accent = if system { None } else { Some(theme::accent(None).to_array()[..3].try_into().unwrap()) };
+            }
+            if let Some(c) = s.accent.as_mut() {
+                ui.color_edit_button_srgb(c);
+            }
+        });
         ui.end_row();
 
         head(ui, "Telegram");
@@ -748,11 +795,7 @@ fn valuation_view(ui: &mut egui::Ui, v: &Valuation, price: Option<String>) {
             continue;
         }
         ui.add_space(8.0);
-        let t = RichText::new(title).strong();
-        ui.label(match color {
-            Some(c) => t.color(c),
-            None => t,
-        });
+        ui.label(RichText::new(title).size(15.0).color(color.unwrap_or(theme::TEXT_STRONG)));
         egui::Grid::new(ui.next_auto_id()).striped(true).num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
             for p in parts {
                 ui.vertical(|ui| {
@@ -847,19 +890,30 @@ fn travel_view(ui: &mut egui::Ui, a: &AdRecord, ts: &TravelSettings, home: Optio
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_events();
-        egui::Panel::top("top").show(ui, |ui| {
-            ui.add_space(4.0);
-            self.top_bar(ui);
-            ui.add_space(2.0);
-        });
+        let bar = egui::Frame::new().fill(theme::BAR).inner_margin(egui::Margin::symmetric(10, 7));
+        egui::Panel::top("top").frame(bar).show(ui, |ui| self.top_bar(ui));
+        let side = egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin { left: 0, right: 8, top: 0, bottom: 0 });
+        egui::Panel::left("nav").frame(side).resizable(false).exact_size(200.0).show(ui, |ui| self.sidebar(ui));
         if self.tab == Tab::Ads {
-            egui::Panel::right("detail").resizable(true).default_size(520.0).min_size(320.0).show(ui, |ui| self.detail(ui));
+            let detail = egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin { left: 14, right: 10, top: 14, bottom: 10 });
+            egui::Panel::right("detail").frame(detail).resizable(true).default_size(500.0).min_size(320.0).show(ui, |ui| self.detail(ui));
         }
-        egui::CentralPanel::default().show(ui, |ui| match self.tab {
-            Tab::Ads => self.ads_tab(ui),
-            Tab::Analyze => self.analyze_tab(ui),
-            Tab::Settings => self.settings_tab(ui),
-            Tab::Log => self.log_tab(ui),
+        let central = egui::Frame::central_panel(&ui.ctx().global_style()).inner_margin(egui::Margin { left: 20, right: 16, top: 14, bottom: 10 });
+        egui::CentralPanel::default().frame(central).show(ui, |ui| {
+            let title = match self.tab {
+                Tab::Ads => "Anzeigen",
+                Tab::Analyze => "Text prüfen",
+                Tab::Settings => "Einstellungen",
+                Tab::Log => "Protokoll",
+            };
+            theme::page_title(ui, title, self.accent);
+            ui.add_space(8.0);
+            match self.tab {
+                Tab::Ads => self.ads_tab(ui),
+                Tab::Analyze => self.analyze_tab(ui),
+                Tab::Settings => self.settings_tab(ui),
+                Tab::Log => self.log_tab(ui),
+            }
         });
     }
 

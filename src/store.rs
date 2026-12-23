@@ -82,6 +82,8 @@ pub struct Settings {
     pub telegram_token: String,
     pub telegram_chat: String,
     pub autostart: bool,
+    /// Eigene Akzentfarbe, sonst Windows-Akzentfarbe
+    pub accent: Option<[u8; 3]>,
 }
 
 impl Default for Settings {
@@ -105,6 +107,7 @@ impl Default for Settings {
             telegram_token: String::new(),
             telegram_chat: String::new(),
             autostart: false,
+            accent: None,
         }
     }
 }

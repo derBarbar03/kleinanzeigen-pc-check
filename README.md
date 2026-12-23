@@ -133,6 +133,13 @@ Anzeigen, den RAM in 62 und den Speicher in 57. Die übrigen Anzeigen enthalten 
 - Startet die Oberfläche wegen alter Grafiktreiber nicht, versucht die App automatisch OpenGL. Erzwingen lässt sich das mit der
   Umgebungsvariable `PC_CHECK_RENDERER=glow`.
 
+## Design
+
+Die Oberfläche folgt dem Steam-Theme **Minimal Dark** von SaiyajinK im Millennium-Look: fast schwarze Flächen, eckige Kanten,
+1-px-Linien und eine Akzentfarbe. Wie im Theme kommt der Akzent aus der Windows-Akzentfarbe; ohne sie gilt Orange. In den
+Einstellungen unter **Darstellung** lässt sich eine eigene Farbe wählen. Als Schrift nutzt die App Segoe UI, wenn vorhanden.
+Farben und Stil stehen gesammelt in `src/theme.rs`, die Regeln als Skill in `.claude/skills/minimal-dark-design`.
+
 ## Download
 
 Jeder Push baut über GitHub Actions eine Windows-Exe, Artefakt `pc-check-windows`. Herunterladen unter **Actions**, Workflow
@@ -173,3 +180,4 @@ echo "CPU: Ryzen 5 5600X, RTX 3070, 16GB DDR4, 1TB NVMe" | cargo run --bin pcche
 | `src/travel.rs` | Fahrtdauer, Strecke, Kosten über OSRM oder Schätzung |
 | `src/store.rs` | Einstellungen, komprimierter Speicher |
 | `src/main.rs` | Oberfläche (egui) |
+| `src/theme.rs` | Design Minimal Dark: Farben, Stil, Akzentfarbe |
