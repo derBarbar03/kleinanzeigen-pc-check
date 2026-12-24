@@ -561,6 +561,9 @@ impl State {
 
     /// Meldet einen Deal als Windows-Benachrichtigung und über Telegram. `true`, wenn mindestens ein Weg geklappt hat.
     fn notify(&self, rec: &AdRecord) -> bool {
+        if self.settings.ausgeschlossen(rec) {
+            return false;
+        }
         let windows = self.settings.windows_notify && crate::melden::windows(rec);
         windows | self.telegram(rec)
     }

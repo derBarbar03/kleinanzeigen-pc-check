@@ -24,7 +24,9 @@ im Hintergrund aufgefrischt. Die Einstellungen zeigen, wie viele Anzeigen und Pr
 
 **Merken, Ausblenden, Notiz**: In der Detailansicht lässt sich eine Anzeige merken, ausblenden oder mit einer Notiz versehen, etwa
 Termin oder Gegenangebot. Gemerkte Anzeigen tragen ★ und stehen unter dem Filter „Gemerkt“, auch wenn sie offline sind.
-Ausgeblendete erscheinen nur noch unter „Ausgeblendet“. Schneller geht es mit Rechtsklick auf eine Zeile der Liste: Öffnen, Merken,
+Ausgeblendete erscheinen nur noch unter „Ausgeblendet“. Unter Einstellungen → Deal → **Ausschließen** stehen Wörter wie
+`defekt, bastler, suche`: Anzeigen mit einem davon in Titel oder Beschreibung gelten als ausgeblendet und werden nicht gemeldet,
+gemerkte bleiben sichtbar. Schneller geht es mit Rechtsklick auf eine Zeile der Liste: Öffnen, Merken,
 Ausblenden.
 
 **Preis gesenkt**: Ändert der Verkäufer den Preis, merkt sich die App den alten. Die Liste zeigt „vorher 500 €“, die Detailansicht

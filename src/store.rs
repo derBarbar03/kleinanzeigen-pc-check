@@ -83,6 +83,8 @@ pub struct Settings {
     pub telegram_chat: String,
     /// Deals als Windows-Benachrichtigung melden, Klick öffnet die Anzeige
     pub windows_notify: bool,
+    /// Wörter, durch Komma getrennt: Anzeigen mit einem davon in Titel oder Beschreibung gelten als ausgeblendet
+    pub exclude_words: String,
     pub autostart: bool,
     /// Eigene Akzentfarbe, sonst Windows-Akzentfarbe
     pub accent: Option<[u8; 3]>,
@@ -109,6 +111,7 @@ impl Default for Settings {
             telegram_token: String::new(),
             telegram_chat: String::new(),
             windows_notify: true,
+            exclude_words: String::new(),
             autostart: false,
             accent: None,
         }
@@ -164,6 +167,24 @@ pub struct AdRecord {
     pub extraction: Extraction,
     #[serde(skip_serializing)]
     pub valuation: Valuation,
+}
+
+impl Settings {
+    /// Wörter aus "Ausschließen", klein geschrieben
+    pub fn ausschluss_woerter(&self) -> Vec<String> {
+        self.exclude_words.split(',').map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect()
+    }
+
+    /// Enthält die Anzeige eines der Ausschlusswörter?
+    pub fn ausgeschlossen(&self, rec: &AdRecord) -> bool {
+        let woerter = self.ausschluss_woerter();
+        if woerter.is_empty() {
+            return false;
+        }
+        let titel = rec.title.to_lowercase();
+        let text = rec.description.to_lowercase();
+        woerter.iter().any(|w| titel.contains(w.as_str()) || text.contains(w.as_str()))
+    }
 }
 
 /// "Heute, 15:20" / "Gestern, 22:41" / "21.12.2026" in Unix-Zeit (Bezug: `reference`, sonst jetzt).
@@ -273,6 +294,20 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ausschlusswoerter() {
+        let mut s = Settings::default();
+        let rec = AdRecord { title: "SUCHE Gaming PC".into(), description: "Grafikkarte defekt".into(), ..Default::default() };
+        assert!(!s.ausgeschlossen(&rec), "ohne Wörter nichts ausgeschlossen");
+        s.exclude_words = " Bastler , ,suche".into();
+        assert_eq!(s.ausschluss_woerter(), vec!["bastler", "suche"]);
+        assert!(s.ausgeschlossen(&rec), "Titel, Groß- und Kleinschreibung egal");
+        s.exclude_words = "defekt".into();
+        assert!(s.ausgeschlossen(&rec), "auch in der Beschreibung");
+        s.exclude_words = "tausche".into();
+        assert!(!s.ausgeschlossen(&rec));
+    }
 
     #[test]
     fn merken_und_preisverlauf_bleiben_gespeichert() {

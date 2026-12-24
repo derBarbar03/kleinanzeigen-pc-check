@@ -120,6 +120,10 @@ struct App {
     url_error: Option<String>,
     /// Anzeigen, deren fehlende Preise schon mit Vorrang angefordert wurden
     refresh_requested: HashSet<String>,
+    /// Anzeigen mit Ausschlusswörtern. Neu berechnet, wenn sich Anzeigen (Zähler) oder Wörter ändern
+    ausgeschlossen: HashSet<String>,
+    ausschluss_fuer: (u64, String),
+    ads_stand: u64,
     stats: Stats,
     /// Eingabe Startpunkt Breite, Länge
     home_text: [String; 2],
@@ -171,6 +175,9 @@ impl App {
             url_input: String::new(),
             url_error: None,
             refresh_requested: HashSet::new(),
+            ausgeschlossen: HashSet::new(),
+            ausschluss_fuer: (u64::MAX, String::new()),
+            ads_stand: 0,
             stats: Stats::default(),
             a_title: String::new(),
             a_price: String::new(),
@@ -206,9 +213,16 @@ impl App {
                         Some(i) => self.ads[i] = *ad,
                         None => self.ads.insert(0, *ad),
                     }
+                    self.ads_stand += 1;
                 }
-                Event::Loaded(ads) => self.ads = ads,
-                Event::Removed(ids) => self.ads.retain(|a| !ids.contains(&a.id)),
+                Event::Loaded(ads) => {
+                    self.ads = ads;
+                    self.ads_stand += 1;
+                }
+                Event::Removed(ids) => {
+                    self.ads.retain(|a| !ids.contains(&a.id));
+                    self.ads_stand += 1;
+                }
                 Event::Select(id) => {
                     self.selected = Some(id);
                     self.tab = Tab::Ads;
@@ -229,13 +243,26 @@ impl App {
         }
     }
 
+    /// Ausgeblendet von Hand oder durch ein Ausschlusswort. Gemerkte bleiben sichtbar.
+    fn versteckt(&self, a: &AdRecord) -> bool {
+        a.hidden || (!a.starred && self.ausgeschlossen.contains(&a.id))
+    }
+
+    fn ausschluss_aktualisieren(&mut self) {
+        let schluessel = (self.ads_stand, self.settings.exclude_words.clone());
+        if self.ausschluss_fuer != schluessel {
+            self.ausgeschlossen = self.ads.iter().filter(|a| self.settings.ausgeschlossen(a)).map(|a| a.id.clone()).collect();
+            self.ausschluss_fuer = schluessel;
+        }
+    }
+
     fn visible(&self) -> Vec<&AdRecord> {
         let q = self.search.to_lowercase();
         let mut v: Vec<&AdRecord> = self
             .ads
             .iter()
             // Ausgeblendete nur unter "Ausgeblendet", Gemerkte auch offline
-            .filter(|a| (self.filter == Filter::Hidden) == a.hidden)
+            .filter(|a| (self.filter == Filter::Hidden) == self.versteckt(a))
             .filter(|a| match self.filter {
                 Filter::Starred | Filter::Hidden => true,
                 f => (f == Filter::Gone) == a.gone_since.is_some(),
@@ -320,7 +347,7 @@ impl App {
             }
         }
         ui.add_space(18.0);
-        let online: Vec<&AdRecord> = self.ads.iter().filter(|a| a.gone_since.is_none() && !a.hidden).collect();
+        let online: Vec<&AdRecord> = self.ads.iter().filter(|a| a.gone_since.is_none() && !self.versteckt(a)).collect();
         let deals = online.iter().filter(|a| a.valuation.is_deal).count();
         let possible = online.iter().filter(|a| a.valuation.possible_deal).count();
         let count = |ui: &mut egui::Ui, n: usize, text: &str, color: Color32| {
@@ -785,6 +812,11 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
         ui.add(dec(&mut s.deal.min_ratio, 2).range(1.0..=5.0).speed(0.01)).on_hover_text("Worst Case geteilt durch Preis und Fahrt");
         ui.end_row();
 
+        ui.label("Ausschließen");
+        ui.add(egui::TextEdit::singleline(&mut s.exclude_words).hint_text("z. B. defekt, bastler, suche").desired_width(260.0))
+            .on_hover_text("Wörter durch Komma getrennt. Anzeigen mit einem davon in Titel oder Beschreibung landen unter Ausgeblendet und werden nicht gemeldet. Gemerkte bleiben sichtbar.");
+        ui.end_row();
+
         head(ui, "Darstellung");
         ui.label("Akzentfarbe");
         ui.horizontal(|ui| {
@@ -1025,6 +1057,7 @@ fn travel_view(ui: &mut egui::Ui, a: &AdRecord, ts: &TravelSettings, home: Optio
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_events();
+        self.ausschluss_aktualisieren();
         let bar = egui::Frame::new().fill(theme::BAR).inner_margin(egui::Margin::symmetric(10, 6));
         egui::Panel::top("top").frame(bar).show(ui, |ui| self.top_bar(ui));
         let side = egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::symmetric(8, 0));
