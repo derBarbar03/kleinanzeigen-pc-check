@@ -155,6 +155,8 @@ struct App {
     bestand_alle: bool,
     /// Kauf, dessen Entfernen noch bestätigt werden muss
     kauf_entfernen: Option<u64>,
+    /// Laufende Abfrage von Marktwerten für Teile im Bestand: Teil-ID, Wert, eBay-Link, Quelle
+    wert_rx: Option<Receiver<Vec<(u64, Option<f64>, Option<String>, String)>>>,
 }
 
 impl App {
@@ -213,6 +215,7 @@ impl App {
             bestand: Bestand::laden(&data_dir()),
             bestand_alle: false,
             kauf_entfernen: None,
+            wert_rx: None,
         }
     }
 
@@ -259,6 +262,26 @@ impl App {
                 }
                 Event::UrlError(e) => self.url_error = Some(e),
                 Event::Stats(s) => self.stats = s,
+            }
+        }
+        if let Some(rx) = &self.wert_rx {
+            if let Ok(werte) = rx.try_recv() {
+                let mut n = 0;
+                for (id, wert, link, quelle) in werte {
+                    if let Some(t) = self.bestand.kaeufe.iter_mut().flat_map(|k| k.teile.iter_mut()).find(|t| t.id == id) {
+                        if let Some(w) = wert {
+                            n += usize::from(t.schaetzung != Some(w));
+                            t.schaetzung = Some(w);
+                            t.quelle = quelle;
+                        }
+                        if t.link.is_none() {
+                            t.link = link;
+                        }
+                    }
+                }
+                self.wert_rx = None;
+                self.bestand_speichern();
+                self.status = format!("Marktwerte abgefragt · {n} geändert");
             }
         }
         if let Some(rx) = &self.a_rx {
@@ -660,7 +683,14 @@ impl App {
         let verkauf_kosten = self.settings.verkauf_kosten;
         let alle = self.bestand_alle;
         let anzeigen = &self.ads;
-        let mut aktualisiert: Option<usize> = None;
+        let wert_laeuft = self.wert_rx.is_some();
+        let mut abfragen: Vec<(u64, Option<pc_check::model::Category>, String)> = Vec::new();
+        if wert_laeuft {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("Marktwerte werden abgefragt …").color(theme::TEXT_MUTED));
+            });
+        }
         let mut frage = self.kauf_entfernen;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for k in self.bestand.kaeufe.iter_mut().rev().filter(|k| alle || !k.fertig()) {
@@ -711,12 +741,16 @@ impl App {
                                     kopieren = Some(("das Aufrüstkit".into(), format!("{titel}\n\n{text}")));
                                 }
                             }
-                            if let Some(a) = anzeigen.iter().find(|a| !k.anzeige_id.is_empty() && a.id == k.anzeige_id) {
-                                if ui.small_button("Marktwerte aktualisieren").on_hover_text("Neuere Preise aus der Anzeige übernehmen").clicked() {
-                                    let n = bestand::marktwerte_uebernehmen(k, a);
-                                    aktualisiert = Some(n);
-                                    geaendert |= n > 0;
+                            if ui
+                                .add_enabled(!wert_laeuft, egui::Button::new("Marktwerte abfragen").small())
+                                .on_hover_text("Aktuelle Marktwerte der offenen Teile, wie unter Text prüfen. Sonst die Werte aus der Anzeige")
+                                .clicked()
+                            {
+                                // Schnell aus der Anzeige, dann im Hintergrund frisch vom Markt
+                                if let Some(a) = anzeigen.iter().find(|a| !k.anzeige_id.is_empty() && a.id == k.anzeige_id) {
+                                    geaendert |= bestand::marktwerte_uebernehmen(k, a) > 0;
                                 }
+                                abfragen = k.teile.iter().filter(|t| t.status.offen()).map(|t| (t.id, t.kategorie, t.name.replace(" (nicht genau genannt)", ""))).collect();
                             }
                         });
                         ui.add_space(4.0);
@@ -728,7 +762,11 @@ impl App {
                             let mut weg = None;
                             for t in k.teile.iter_mut() {
                                 geaendert |= ui.add(egui::TextEdit::singleline(&mut t.name).id_salt(("teil", t.id)).min_size(egui::vec2(260.0, 0.0)).desired_width(260.0)).changed();
-                                geaendert |= euro_optional(ui, &mut t.schaetzung);
+                                let r = euro_optional_r(ui, &mut t.schaetzung);
+                                geaendert |= r.changed();
+                                if !t.quelle.is_empty() {
+                                    r.on_hover_text(format!("Marktwert aus {}", t.quelle));
+                                }
                                 ui.horizontal(|ui| {
                                     let mut neu = t.status;
                                     egui::ComboBox::from_id_salt(("status", t.id)).width(100.0).selected_text(t.status.name()).show_ui(ui, |ui| {
@@ -824,8 +862,25 @@ impl App {
                 t.id = id;
             }
         }
-        if let Some(n) = aktualisiert {
-            self.status = format!("{n} Marktwerte aus der Anzeige übernommen");
+        if !abfragen.is_empty() {
+            let (tx, rx) = channel();
+            let (m, deal, ctx) = (self.market.clone(), self.settings.deal.clone(), ui.ctx().clone());
+            std::thread::spawn(move || {
+                m.set_priority(true);
+                let werte = abfragen
+                    .into_iter()
+                    .map(|(id, kategorie, name)| {
+                        let v = evaluate(&extract(&name, ""), None, false, None, &m, &deal, true);
+                        let p = v.parts.iter().find(|p| kategorie.is_none_or(|c| c == p.category));
+                        (id, p.and_then(|p| p.value), p.and_then(|p| p.ebay_url.clone()), p.map(|p| p.source.clone()).unwrap_or_default())
+                    })
+                    .collect();
+                m.set_priority(false);
+                let _ = tx.send(werte);
+                ctx.request_repaint();
+            });
+            self.wert_rx = Some(rx);
+            self.status = "Marktwerte werden abgefragt".into();
         }
         if let Some((name, text)) = kopieren {
             ui.ctx().copy_text(text);
@@ -1571,6 +1626,10 @@ fn euro_feld(v: &mut f64) -> egui::DragValue<'_> {
 
 /// Betrag, der fehlen darf: 0 heißt "nicht gesetzt" und zeigt "–"
 fn euro_optional(ui: &mut egui::Ui, v: &mut Option<f64>) -> bool {
+    euro_optional_r(ui, v).changed()
+}
+
+fn euro_optional_r(ui: &mut egui::Ui, v: &mut Option<f64>) -> egui::Response {
     let mut x = v.unwrap_or(0.0);
     let r = ui.add(
         egui::DragValue::new(&mut x)
@@ -1583,5 +1642,5 @@ fn euro_optional(ui: &mut egui::Ui, v: &mut Option<f64>) -> bool {
     if r.changed() {
         *v = (x > 0.0).then_some(x);
     }
-    r.changed()
+    r
 }

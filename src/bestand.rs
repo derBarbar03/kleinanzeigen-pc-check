@@ -58,6 +58,8 @@ pub struct Teil {
     pub link: Option<String>,
     /// Unix-Zeit, seit der das Teil inseriert ist
     pub inseriert_am: Option<i64>,
+    /// Woher der Marktwert kommt, etwa "eBay verkauft (n=14)"
+    pub quelle: String,
 }
 
 /// Ab so vielen Tagen im Inserat lohnt es sich, den Preis zu senken
@@ -109,7 +111,8 @@ pub fn marktwerte_uebernehmen(kauf: &mut Kauf, a: &AdRecord) -> usize {
     for t in kauf.teile.iter_mut() {
         let name = t.name.replace(" (nicht genau genannt)", "");
         let treffer = a.valuation.parts.iter().find(|p| Some(p.category) == t.kategorie && p.label == name);
-        if let Some(wert) = treffer.and_then(|p| p.value) {
+        if let (Some(p), Some(wert)) = (treffer, treffer.and_then(|p| p.value)) {
+            t.quelle = p.source.clone();
             if t.schaetzung != Some(wert) {
                 t.schaetzung = Some(wert);
                 n += 1;
@@ -251,7 +254,15 @@ impl Bestand {
                 Origin::Estimated => format!("{} (nicht genau genannt)", p.label),
                 _ => p.label.clone(),
             };
-            teile.push(Teil { id: self.neue_id(), kategorie: Some(p.category), name, schaetzung: p.value, link: p.ebay_url.clone(), ..Default::default() });
+            teile.push(Teil {
+                id: self.neue_id(),
+                kategorie: Some(p.category),
+                name,
+                schaetzung: p.value,
+                link: p.ebay_url.clone(),
+                quelle: p.source.clone(),
+                ..Default::default()
+            });
         }
         let id = self.neue_id();
         self.kaeufe.push(Kauf {
