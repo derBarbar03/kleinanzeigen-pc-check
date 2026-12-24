@@ -35,6 +35,9 @@ App sie. Wird eine gemerkte Anzeige billiger, kommt eine eigene Meldung „Preis
 
 **Meldungen**: Deals kommen als Windows-Benachrichtigung, ein Klick öffnet die Anzeige. Dazu auf Wunsch über Telegram.
 
+**Neu**: Anzeigen, die seit dem letzten Start der App gefunden wurden, tragen ein „Neu“ in der Akzentfarbe, der Filter „Neu seit
+dem letzten Start“ zeigt nur sie.
+
 **Ruhezeit**: Unter Meldungen, etwa von 22 bis 7 Uhr: keine Windows-Meldungen und Telegram-Nachrichten, die Überwachung läuft
 weiter und Deals stehen in der Liste.
 

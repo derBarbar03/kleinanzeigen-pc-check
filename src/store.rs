@@ -89,6 +89,8 @@ pub struct Settings {
     pub ruhe_an: bool,
     pub ruhe_von: u32,
     pub ruhe_bis: u32,
+    /// Zeitpunkt des letzten Starts im Format von `first_seen`: Was danach gefunden wurde, gilt als neu
+    pub letzter_start: String,
     pub autostart: bool,
     /// Eigene Akzentfarbe, sonst Windows-Akzentfarbe
     pub accent: Option<[u8; 3]>,
@@ -119,6 +121,7 @@ impl Default for Settings {
             ruhe_an: false,
             ruhe_von: 22,
             ruhe_bis: 7,
+            letzter_start: String::new(),
             autostart: false,
             accent: None,
         }

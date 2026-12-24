@@ -38,12 +38,13 @@ enum Filter {
     Complete,
     Starred,
     PriceDrop,
+    Neu,
     Gone,
     Hidden,
 }
 
 impl Filter {
-    const ALL: [Filter; 9] = [
+    const ALL: [Filter; 10] = [
         Filter::All,
         Filter::Deals,
         Filter::PossibleDeals,
@@ -51,6 +52,7 @@ impl Filter {
         Filter::Complete,
         Filter::Starred,
         Filter::PriceDrop,
+        Filter::Neu,
         Filter::Gone,
         Filter::Hidden,
     ];
@@ -63,6 +65,7 @@ impl Filter {
             Filter::Complete => "Komplett-PCs",
             Filter::Starred => "Gemerkt",
             Filter::PriceDrop => "Preis gesenkt",
+            Filter::Neu => "Neu seit dem letzten Start",
             Filter::Gone => "Offline",
             Filter::Hidden => "Ausgeblendet",
         }
@@ -137,12 +140,17 @@ struct App {
     a_busy: bool,
     /// Notiz der gewählten Anzeige während der Eingabe: Anzeigen-ID und Text
     notiz: (String, String),
+    /// Start davor, im Format von `first_seen`. Leer beim allerersten Start
+    neu_ab: String,
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> App {
         let dir = data_dir();
-        let settings = Settings::load(&dir);
+        let mut settings = Settings::load(&dir);
+        // Was seit dem letzten Start gefunden wurde, gilt als neu
+        let neu_ab = std::mem::replace(&mut settings.letzter_start, chrono::Local::now().format("%Y-%m-%d %H:%M").to_string());
+        settings.save(&dir);
         let fetcher = Arc::new(Fetcher::new((settings.delay_min, settings.delay_max)));
         let market = Arc::new(MarketService::new(fetcher.clone(), settings.market.clone(), Some(dir.join("market_cache.json.gz"))));
         let ctx = cc.egui_ctx.clone();
@@ -186,6 +194,7 @@ impl App {
             a_rx: None,
             a_busy: false,
             notiz: (String::new(), String::new()),
+            neu_ab,
         }
     }
 
@@ -243,6 +252,11 @@ impl App {
         }
     }
 
+    /// Gefunden nach dem vorigen Start der App
+    fn ist_neu(&self, a: &AdRecord) -> bool {
+        !self.neu_ab.is_empty() && a.first_seen > self.neu_ab
+    }
+
     /// Ausgeblendet von Hand oder durch ein Ausschlusswort. Gemerkte bleiben sichtbar.
     fn versteckt(&self, a: &AdRecord) -> bool {
         a.hidden || (!a.starred && self.ausgeschlossen.contains(&a.id))
@@ -270,6 +284,7 @@ impl App {
             .filter(|a| match self.filter {
                 Filter::All | Filter::Gone | Filter::Hidden => true,
                 Filter::Starred => a.starred,
+                Filter::Neu => self.ist_neu(a),
                 Filter::PriceDrop => preis_vorher(a).is_some(),
                 Filter::Deals => a.valuation.is_deal,
                 Filter::PossibleDeals => a.valuation.is_deal || a.valuation.possible_deal,
@@ -455,7 +470,12 @@ impl App {
                             if let Some(alt) = preis_vorher(a) {
                                 zeile.push_str(&format!(" · vorher {alt:.0} €"));
                             }
-                            ui.label(RichText::new(zeile).small().weak());
+                            ui.horizontal(|ui| {
+                                if self.ist_neu(a) {
+                                    ui.label(RichText::new("Neu").small().color(self.accent));
+                                }
+                                ui.label(RichText::new(zeile).small().weak());
+                            });
                         });
                     });
                     row.col(|ui| {
