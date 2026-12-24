@@ -40,10 +40,16 @@ App sie. Wird eine gemerkte Anzeige billiger, kommt eine eigene Meldung „Preis
 Bestand“. Kaufpreis, Fahrtkosten und alle erkannten Teile mit ihrem Marktwert landen auf der Seite **Bestand**. Dort hat jedes Teil
 einen Status (im Lager, inseriert, verkauft, behalten), ein Angebot, den Erlös und die Kosten beim Verkauf. Oben stehen investiert,
 erlöst, Gewinn bisher, Wert im Lager, verkaufte und offene Teile und wie viele Tage ein Teil im Schnitt bis zum Verkauf braucht.
-„Verkauft“ belegt Datum, Erlös (Angebot oder glatter Marktwert) und die Kosten je Teil aus den Einstellungen vor. „Inserat“ kopiert
+„Inseriert“ schlägt einen glatten Preis aus dem Marktwert vor und zählt die Tage im Inserat, ab 21 Tagen gelb als Hinweis, den
+Preis zu senken. „Verkauft“ belegt Datum, Erlös (Angebot oder glatter Marktwert) und die Kosten je Teil aus den Einstellungen vor.
+Kommen die Preise einer Anzeige erst nach dem Kauf, übernimmt „Marktwerte aktualisieren“ sie in den Bestand. „Inserat“ kopiert
 Titel, Text und Preisvorschlag für Kleinanzeigen in die Zwischenablage, der Text unter jedem Inserat steht in den Einstellungen unter
 Wiederverkauf. „eBay“ öffnet die verkauften Angebote zum Teil. „Als CSV“ speichert den ganzen Bestand für Excel. Gespeichert wird
 in `bestand.json` im Datenordner.
+
+**Einzelverkauf**: In der Detailansicht steht, was der Einzelverkauf nach Preis, Fahrt und Kosten je Teil bringt, mit und ohne
+Schätzungen, dazu der Marktwert von Netzteil, Gehäuse und HDDs, die beim Deal nicht eingerechnet werden, beim Verkauf aber Geld
+bringen.
 
 **Neu**: Anzeigen, die seit dem letzten Start der App gefunden wurden, tragen ein „Neu“ in der Akzentfarbe, der Filter „Neu seit
 dem letzten Start“ zeigt nur sie.

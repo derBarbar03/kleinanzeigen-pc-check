@@ -3,7 +3,7 @@
 
 use crate::model::Category;
 use crate::store::AdRecord;
-use crate::valuation::Origin;
+use crate::valuation::{Origin, Valuation};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -56,6 +56,67 @@ pub struct Teil {
     pub verkauft_am: Option<i64>,
     /// Suche nach verkauften Angeboten auf eBay, zum Prüfen des Preises vor dem Inserieren
     pub link: Option<String>,
+    /// Unix-Zeit, seit der das Teil inseriert ist
+    pub inseriert_am: Option<i64>,
+}
+
+/// Ab so vielen Tagen im Inserat lohnt es sich, den Preis zu senken
+pub const LANGE_INSERIERT_TAGE: i64 = 21;
+
+impl Teil {
+    /// Status setzen und dazu passend vorbelegen: Inseriert merkt sich das Datum und schlägt einen
+    /// glatten Preis vor, Verkauft das Verkaufsdatum, den Erlös und die Kosten je Teil.
+    pub fn status_setzen(&mut self, neu: Status, jetzt: i64, kosten_je_teil: f64) {
+        if neu == self.status {
+            return;
+        }
+        self.status = neu;
+        match neu {
+            Status::Inseriert => {
+                self.inseriert_am.get_or_insert(jetzt);
+                if self.angebot.is_none() {
+                    self.angebot = self.schaetzung.map(glatter_preis);
+                }
+                self.verkauft_am = None;
+            }
+            Status::Verkauft => {
+                self.verkauft_am.get_or_insert(jetzt);
+                if self.erloes.is_none() {
+                    self.erloes = self.angebot.or(self.schaetzung.map(glatter_preis));
+                }
+                if self.kosten == 0.0 {
+                    self.kosten = kosten_je_teil;
+                }
+            }
+            Status::Lager | Status::Behalten => {
+                self.verkauft_am = None;
+                self.inseriert_am = None;
+            }
+        }
+    }
+
+    /// Tage im Inserat, nur solange es inseriert ist
+    pub fn tage_inseriert(&self, jetzt: i64) -> Option<i64> {
+        (self.status == Status::Inseriert).then_some(())?;
+        self.inseriert_am.map(|t| ((jetzt - t).max(0)) / 86_400)
+    }
+}
+
+/// Marktwerte eines Kaufs aus der Anzeige auffrischen: Die Preise kommen oft erst nach dem Kauf.
+/// Zuordnung über Kategorie und Name. Gibt die Zahl der geänderten Teile zurück.
+pub fn marktwerte_uebernehmen(kauf: &mut Kauf, a: &AdRecord) -> usize {
+    let mut n = 0;
+    for t in kauf.teile.iter_mut() {
+        let name = t.name.replace(" (nicht genau genannt)", "");
+        let treffer = a.valuation.parts.iter().find(|p| Some(p.category) == t.kategorie && p.label == name);
+        if let Some(wert) = treffer.and_then(|p| p.value) {
+            if t.schaetzung != Some(wert) {
+                t.schaetzung = Some(wert);
+                n += 1;
+            }
+        }
+    }
+    n
 }
 
 impl Teil {
@@ -219,6 +280,34 @@ impl Bestand {
     }
 }
 
+/// Rechnung für den Einzelverkauf einer Anzeige, nach Kaufpreis, Fahrt und Kosten je verkauftem Teil
+#[derive(Clone, Debug, PartialEq)]
+pub struct Einzelverkauf {
+    /// Genannte Teile mit Marktwert
+    pub teile: usize,
+    /// Gewinn mit den genannten Teilen
+    pub gewinn: f64,
+    /// Gewinn mit genannten und geschätzten Teilen
+    pub gewinn_moeglich: f64,
+    /// Marktwert der erkannten, aber nicht eingerechneten Teile (Netzteil, Gehäuse, HDD): Zubrot beim Verkauf
+    pub zubrot: f64,
+}
+
+/// `None` ohne Preis
+pub fn einzelverkauf(v: &Valuation, kosten_je_teil: f64) -> Option<Einzelverkauf> {
+    let einstand = v.price_worst.or(v.price)?;
+    let mit_wert = |o: Origin| v.parts.iter().filter(move |p| p.origin == o && p.value.is_some());
+    let genannt = mit_wert(Origin::Listed).count();
+    let geschaetzt = mit_wert(Origin::Estimated).count();
+    let zubrot = mit_wert(Origin::Excluded).filter_map(|p| p.value).sum::<f64>() - mit_wert(Origin::Excluded).count() as f64 * kosten_je_teil;
+    Some(Einzelverkauf {
+        teile: genannt,
+        gewinn: v.worst - einstand - genannt as f64 * kosten_je_teil,
+        gewinn_moeglich: v.possible - einstand - (genannt + geschaetzt) as f64 * kosten_je_teil,
+        zubrot: zubrot.max(0.0),
+    })
+}
+
 /// Glatter Angebotspreis: unter 20 € auf ganze Euro, unter 100 € auf 5 €, darüber auf 10 €
 pub fn glatter_preis(wert: f64) -> f64 {
     let schritt = if wert < 20.0 {
@@ -355,6 +444,81 @@ mod tests {
         assert!(b.hat_anzeige("42") && !b.hat_anzeige(""));
         let ids: std::collections::HashSet<u64> = k.teile.iter().map(|t| t.id).chain([k.id]).collect();
         assert_eq!(ids.len(), 3, "IDs eindeutig");
+    }
+
+    #[test]
+    fn status_belegt_vor() {
+        let mut t = Teil { schaetzung: Some(87.0), ..Default::default() };
+        t.status_setzen(Status::Inseriert, 1000, 3.0);
+        assert_eq!((t.angebot, t.inseriert_am), (Some(85.0), Some(1000)));
+        assert_eq!(t.tage_inseriert(1000 + 22 * 86_400), Some(22));
+        t.status_setzen(Status::Verkauft, 5000, 3.0);
+        assert_eq!((t.erloes, t.kosten, t.verkauft_am), (Some(85.0), 3.0, Some(5000)));
+        assert_eq!(t.tage_inseriert(9000), None);
+        t.status_setzen(Status::Lager, 6000, 3.0);
+        assert_eq!((t.verkauft_am, t.inseriert_am), (None, None));
+    }
+
+    #[test]
+    fn marktwerte_aus_anzeige() {
+        let mut a = AdRecord::default();
+        a.valuation.parts = vec![PartValue {
+            category: Category::Gpu,
+            label: "RTX 3060".into(),
+            origin: Origin::Estimated,
+            value: Some(215.0),
+            source: String::new(),
+            detail: String::new(),
+            note: None,
+            evidence: String::new(),
+            query: None,
+            ka_url: None,
+            ebay_url: None,
+            gh_url: None,
+            stale: false,
+        }];
+        let mut k = Kauf {
+            teile: vec![
+                Teil { kategorie: Some(Category::Gpu), name: "RTX 3060 (nicht genau genannt)".into(), ..Default::default() },
+                Teil { kategorie: Some(Category::Cpu), name: "RTX 3060".into(), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(marktwerte_uebernehmen(&mut k, &a), 1);
+        assert_eq!((k.teile[0].schaetzung, k.teile[1].schaetzung), (Some(215.0), None));
+    }
+
+    #[test]
+    fn einzelverkauf_rechnet_kosten_ein() {
+        let pv = |c: Category, v: f64, origin: Origin| PartValue {
+            category: c,
+            label: String::new(),
+            origin,
+            value: Some(v),
+            source: String::new(),
+            detail: String::new(),
+            note: None,
+            evidence: String::new(),
+            query: None,
+            ka_url: None,
+            ebay_url: None,
+            gh_url: None,
+            stale: false,
+        };
+        let v = Valuation {
+            parts: vec![pv(Category::Gpu, 220.0, Origin::Listed), pv(Category::Cpu, 90.0, Origin::Listed), pv(Category::Mainboard, 60.0, Origin::Estimated), pv(Category::Psu, 30.0, Origin::Excluded)],
+            worst: 310.0,
+            possible: 370.0,
+            price: Some(250.0),
+            price_worst: Some(262.0),
+            ..Default::default()
+        };
+        let e = einzelverkauf(&v, 4.0).unwrap();
+        assert_eq!(e.teile, 2);
+        assert_eq!(e.gewinn, 310.0 - 262.0 - 8.0);
+        assert_eq!(e.gewinn_moeglich, 370.0 - 262.0 - 12.0);
+        assert_eq!(e.zubrot, 26.0);
+        assert!(einzelverkauf(&Valuation::default(), 4.0).is_none());
     }
 
     #[test]

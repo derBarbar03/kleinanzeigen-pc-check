@@ -659,6 +659,8 @@ impl App {
         let fuss = self.settings.inserat_fuss.clone();
         let verkauf_kosten = self.settings.verkauf_kosten;
         let alle = self.bestand_alle;
+        let anzeigen = &self.ads;
+        let mut aktualisiert: Option<usize> = None;
         let mut frage = self.kauf_entfernen;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for k in self.bestand.kaeufe.iter_mut().rev().filter(|k| alle || !k.fertig()) {
@@ -694,6 +696,13 @@ impl App {
                             ui.label(RichText::new(format!("Gewinn bisher {}", euro_vz(g))).color(if g >= 0.0 { GREEN } else { theme::RED }));
                             ui.label(RichText::new(format!("· erwartet {}", euro_vz(k.erwartet()))).color(theme::TEXT_MUTED))
                                 .on_hover_text("Wenn die offenen Teile zum Angebot oder Marktwert verkauft werden");
+                            if let Some(a) = anzeigen.iter().find(|a| !k.anzeige_id.is_empty() && a.id == k.anzeige_id) {
+                                if ui.small_button("Marktwerte aktualisieren").on_hover_text("Neuere Preise aus der Anzeige übernehmen").clicked() {
+                                    let n = bestand::marktwerte_uebernehmen(k, a);
+                                    aktualisiert = Some(n);
+                                    geaendert |= n > 0;
+                                }
+                            }
                         });
                         ui.add_space(4.0);
                         egui::Grid::new("teile").num_columns(8).spacing([10.0, 4.0]).striped(true).show(ui, |ui| {
@@ -705,27 +714,28 @@ impl App {
                             for t in k.teile.iter_mut() {
                                 geaendert |= ui.add(egui::TextEdit::singleline(&mut t.name).id_salt(("teil", t.id)).min_size(egui::vec2(260.0, 0.0)).desired_width(260.0)).changed();
                                 geaendert |= euro_optional(ui, &mut t.schaetzung);
-                                let vorher = t.status;
-                                egui::ComboBox::from_id_salt(("status", t.id)).width(100.0).selected_text(t.status.name()).show_ui(ui, |ui| {
-                                    for st in Status::ALLE {
-                                        ui.selectable_value(&mut t.status, st, st.name());
+                                ui.horizontal(|ui| {
+                                    let mut neu = t.status;
+                                    egui::ComboBox::from_id_salt(("status", t.id)).width(100.0).selected_text(t.status.name()).show_ui(ui, |ui| {
+                                        for st in Status::ALLE {
+                                            ui.selectable_value(&mut neu, st, st.name());
+                                        }
+                                    });
+                                    if neu != t.status {
+                                        // Inseriert und Verkauft belegen Preis, Datum und Kosten vor, ändern lässt sich alles
+                                        t.status_setzen(neu, jetzt, verkauf_kosten);
+                                        geaendert = true;
+                                    }
+                                    if let Some(tage) = t.tage_inseriert(jetzt) {
+                                        let lange = tage >= bestand::LANGE_INSERIERT_TAGE;
+                                        let r = ui.label(RichText::new(format!("{tage} T.")).small().color(if lange { theme::YELLOW } else { theme::TEXT_MUTED }));
+                                        if lange {
+                                            r.on_hover_text(format!("Seit {tage} Tagen inseriert · Preis senken?"));
+                                        } else {
+                                            r.on_hover_text(format!("Seit {tage} Tagen inseriert"));
+                                        }
                                     }
                                 });
-                                if t.status != vorher {
-                                    geaendert = true;
-                                    if t.status == Status::Verkauft {
-                                        // Verkauft: Datum, Erlös und Kosten vorbelegen, ändern lässt sich alles
-                                        t.verkauft_am.get_or_insert(jetzt);
-                                        if t.erloes.is_none() {
-                                            t.erloes = t.angebot.or(t.schaetzung.map(bestand::glatter_preis));
-                                        }
-                                        if t.kosten == 0.0 {
-                                            t.kosten = verkauf_kosten;
-                                        }
-                                    } else {
-                                        t.verkauft_am = None;
-                                    }
-                                }
                                 geaendert |= euro_optional(ui, &mut t.angebot);
                                 geaendert |= euro_optional(ui, &mut t.erloes);
                                 geaendert |= ui.add(euro_feld(&mut t.kosten)).changed();
@@ -771,6 +781,9 @@ impl App {
             if let Some(t) = self.bestand.kaeufe.iter_mut().flat_map(|k| k.teile.iter_mut()).find(|t| t.id == 0) {
                 t.id = id;
             }
+        }
+        if let Some(n) = aktualisiert {
+            self.status = format!("{n} Marktwerte aus der Anzeige übernommen");
         }
         if let Some((name, text)) = kopieren {
             ui.ctx().copy_text(text);
@@ -872,6 +885,22 @@ impl App {
             }
             ui.add_space(6.0);
             valuation_view(ui, &a.valuation, Some(price_text(&a)));
+            // Lohnt sich das Ausschlachten? Nach Kosten je Teil, dazu was nicht eingerechnet ist
+            if let Some(e) = bestand::einzelverkauf(&a.valuation, self.settings.verkauf_kosten) {
+                if e.teile > 0 && (self.settings.verkauf_kosten > 0.0 || e.zubrot > 0.0) {
+                    let mut text = format!("Einzelverkauf nach Kosten {}", euro_vz(e.gewinn));
+                    if e.gewinn_moeglich > e.gewinn {
+                        text.push_str(&format!(" · mit Schätzungen {}", euro_vz(e.gewinn_moeglich)));
+                    }
+                    if e.zubrot > 0.0 {
+                        text.push_str(&format!(" · dazu nicht eingerechnete Teile etwa {}", euro(e.zubrot)));
+                    }
+                    ui.label(RichText::new(text).color(if e.gewinn >= 0.0 { GREEN } else { theme::TEXT_MUTED })).on_hover_text(format!(
+                        "Marktwert der Teile minus Preis, Fahrt und {} € je verkauftem Teil (Einstellungen, Wiederverkauf)",
+                        self.settings.verkauf_kosten
+                    ));
+                }
+            }
             ui.add_space(8.0);
             travel_view(ui, &a, &self.settings.travel, self.home());
             ui.add_space(6.0);
