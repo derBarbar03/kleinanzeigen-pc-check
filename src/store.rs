@@ -95,6 +95,8 @@ pub struct Settings {
     pub verkauf_kosten: f64,
     /// Wiederverkauf: Text unter jedem Inserat, `{ort}` steht für den eigenen Ort
     pub inserat_fuss: String,
+    /// Gezielte Suche nach Teilen mit Höchstpreis, Treffer werden gemeldet
+    pub suchauftraege: Vec<crate::suchauftrag::Suchauftrag>,
     pub autostart: bool,
     /// Eigene Akzentfarbe, sonst Windows-Akzentfarbe
     pub accent: Option<[u8; 3]>,
@@ -128,6 +130,7 @@ impl Default for Settings {
             letzter_start: String::new(),
             verkauf_kosten: 0.0,
             inserat_fuss: crate::bestand::INSERAT_FUSS.to_string(),
+            suchauftraege: Vec::new(),
             autostart: false,
             accent: None,
         }

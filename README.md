@@ -54,6 +54,10 @@ Wiederverkauf. „eBay“ öffnet die verkauften Angebote zum Teil, „KA“ die
 inserierte (ab 21 Tagen), verkaufte oder alles. Gespeichert wird
 in `bestand.json` im Datenordner.
 
+**Suchaufträge**: Unter Einstellungen → Suchaufträge stehen gesuchte Teile mit Höchstpreis, etwa „RTX 3080“ bis 500 €. Neue
+Anzeigen, in denen alle Wörter vorkommen und die nicht mehr kosten, kommen als Meldung über Windows und Telegram, mit Ruhezeit und
+Ausschlusswörtern wie bei Deals. Der Filter „Suchaufträge“ zeigt alle Treffer.
+
 **Verhandeln**: Die Detailansicht zeigt, wie viel man höchstens bieten sollte, damit nach Fahrt und Kosten je Teil der
 Mindestgewinn aus den Deal-Einstellungen bleibt. „Nachricht kopieren“ legt eine freundliche Anfrage mit Angebot in die
 Zwischenablage: bei VB 90 % vom Preis, sonst der Preis, nie mehr als das Höchstgebot.

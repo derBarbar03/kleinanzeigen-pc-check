@@ -45,12 +45,13 @@ enum Filter {
     Starred,
     PriceDrop,
     Neu,
+    Suche,
     Gone,
     Hidden,
 }
 
 impl Filter {
-    const ALL: [Filter; 10] = [
+    const ALL: [Filter; 11] = [
         Filter::All,
         Filter::Deals,
         Filter::PossibleDeals,
@@ -59,6 +60,7 @@ impl Filter {
         Filter::Starred,
         Filter::PriceDrop,
         Filter::Neu,
+        Filter::Suche,
         Filter::Gone,
         Filter::Hidden,
     ];
@@ -72,6 +74,7 @@ impl Filter {
             Filter::Starred => "Gemerkt",
             Filter::PriceDrop => "Preis gesenkt",
             Filter::Neu => "Neu seit dem letzten Start",
+            Filter::Suche => "Suchaufträge",
             Filter::Gone => "Offline",
             Filter::Hidden => "Ausgeblendet",
         }
@@ -334,6 +337,7 @@ impl App {
                 Filter::All | Filter::Gone | Filter::Hidden => true,
                 Filter::Starred => a.starred,
                 Filter::Neu => self.ist_neu(a),
+                Filter::Suche => pc_check::suchauftrag::treffer(&self.settings.suchauftraege, a).is_some(),
                 Filter::PriceDrop => preis_vorher(a).is_some(),
                 Filter::Deals => a.valuation.is_deal,
                 Filter::PossibleDeals => a.valuation.is_deal || a.valuation.possible_deal,
@@ -1321,12 +1325,45 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
 
         head(ui, "Wiederverkauf");
         ui.label("Kosten je Teil");
-        ui.add(egui::DragValue::new(&mut s.verkauf_kosten).range(0.0..=50.0).speed(0.1).suffix(" €"))
+        ui.add(dec(&mut s.verkauf_kosten, 2).range(0.0..=50.0).speed(0.1).suffix(" €"))
             .on_hover_text("Versand und Verpackung, die du selbst trägst. Wird beim Verkauf eines Teils im Bestand vorbelegt");
         ui.end_row();
         ui.label("Text unter Inseraten");
         ui.add(egui::TextEdit::multiline(&mut s.inserat_fuss).desired_rows(2).desired_width(420.0))
             .on_hover_text("Steht unter jedem kopierten Inserat. {ort} wird durch deinen Ort ersetzt");
+        ui.end_row();
+
+        head(ui, "Suchaufträge");
+        ui.label("Gesucht");
+        ui.vertical(|ui| {
+            let mut weg = None;
+            for (i, a) in s.suchauftraege.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut a.begriff).id_salt(("such", i)).hint_text("z. B. RTX 3080").desired_width(200.0));
+                    ui.label("bis");
+                    ui.add(
+                        egui::DragValue::new(&mut a.max_preis)
+                            .range(0.0..=10_000.0)
+                            .speed(5.0)
+                            .custom_formatter(|n, _| if n <= 0.0 { "egal".into() } else { format!("{n:.0} €") })
+                            .custom_parser(|t| if t.trim() == "egal" { Some(0.0) } else { t.trim().trim_end_matches('€').trim().replace(',', ".").parse().ok() }),
+                    );
+                    if ui.small_button("×").clicked() {
+                        weg = Some(i);
+                    }
+                });
+            }
+            if let Some(i) = weg {
+                s.suchauftraege.remove(i);
+            }
+            if ui
+                .small_button("+ Suchauftrag")
+                .on_hover_text("Neue Anzeigen, in denen alle Wörter vorkommen und die nicht mehr kosten, werden gemeldet. Filter Suchaufträge zeigt alle Treffer")
+                .clicked()
+            {
+                s.suchauftraege.push(Default::default());
+            }
+        });
         ui.end_row();
 
         head(ui, "Darstellung");

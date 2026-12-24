@@ -19,6 +19,7 @@ pub mod model;
 pub mod monitor;
 pub mod net;
 pub mod store;
+pub mod suchauftrag;
 pub mod text;
 pub mod travel;
 pub mod valuation;

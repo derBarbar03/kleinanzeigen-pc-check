@@ -427,6 +427,12 @@ impl State {
                     if rec.valuation.is_deal && self.notify(&rec) {
                         rec.notified = true;
                     }
+                    // Suchauftrag: nur melden, wenn die Anzeige nicht schon als Deal gemeldet wurde
+                    if !rec.notified {
+                        if let Some(s) = crate::suchauftrag::treffer(&self.settings.suchauftraege, &rec).cloned() {
+                            self.such_melden(&rec, &s);
+                        }
+                    }
                     self.store.upsert(rec.clone());
                     self.emit(Event::Ad(Box::new(rec)));
                     done += 1;
@@ -564,6 +570,24 @@ impl State {
     /// Meldet einen Deal als Windows-Benachrichtigung und über Telegram. `true`, wenn mindestens ein Weg geklappt hat.
     fn ruhe(&self) -> bool {
         self.settings.ruhezeit(chrono::Timelike::hour(&chrono::Local::now()))
+    }
+
+    /// Treffer eines Suchauftrags über Windows und Telegram melden, mit Ruhezeit und Ausschlusswörtern wie bei Deals
+    fn such_melden(&self, rec: &AdRecord, s: &crate::suchauftrag::Suchauftrag) {
+        self.log(format!("Suchauftrag {} · {}", s.text(), rec.title));
+        if self.settings.ausgeschlossen(rec) || self.ruhe() {
+            return;
+        }
+        let kopf = format!("Suchauftrag {} · {}", s.text(), rec.price_text);
+        let text = format!("{}\n{}", rec.title, rec.location);
+        if self.settings.windows_notify {
+            crate::melden::windows_text(&kopf, &text, &rec.url);
+        }
+        if self.settings.telegram_enabled {
+            if let Err(e) = telegram_senden(&self.settings, &format!("{kopf}\n{text}\n{}", rec.url), false) {
+                self.log(format!("Telegram: {e}"));
+            }
+        }
     }
 
     fn notify(&self, rec: &AdRecord) -> bool {
