@@ -52,7 +52,8 @@ Plattformen-Steuertransparenzgesetz), ab 80 % gelb. Gezählt wird nur, was im Be
 Titel, Text mit dem eingetragenen Zustand (etwa „mit OVP“) und Preisvorschlag für Kleinanzeigen in die Zwischenablage, der Text unter jedem Inserat steht in den Einstellungen unter
 Wiederverkauf. „eBay“ öffnet die verkauften Angebote zum Teil, „KA“ die aktuellen Angebote auf Kleinanzeigen, also die Konkurrenz. „Als CSV“ speichert den ganzen Bestand für Excel. Die Auswahl über der Liste zeigt offene Teile, nur Lager, nur inserierte, lange
 inserierte (ab 21 Tagen), verkaufte oder alles. Gespeichert wird
-in `bestand.json` im Datenordner.
+in `bestand.json` im Datenordner, vor dem ersten Speichern eines Tages liegt der alte Stand als Sicherung in `sicherung/`, die
+letzten 14 Tage bleiben.
 
 **Suchaufträge**: Unter Einstellungen → Suchaufträge stehen gesuchte Teile mit Höchstpreis, etwa „RTX 3080“ bis 500 €. Neue
 Anzeigen, in denen alle Wörter vorkommen und die nicht mehr kosten, kommen als Meldung über Windows und Telegram, mit Ruhezeit und

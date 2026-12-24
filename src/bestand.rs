@@ -278,8 +278,10 @@ impl Bestand {
         std::fs::read_to_string(Self::pfad(dir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
 
-    /// Erst in eine Hilfsdatei, dann umbenennen: Ein Absturz beim Schreiben zerstört den Bestand nicht
+    /// Erst in eine Hilfsdatei, dann umbenennen: Ein Absturz beim Schreiben zerstört den Bestand nicht.
+    /// Vor dem ersten Speichern eines Tages wandert der alte Stand nach `sicherung/`.
     pub fn speichern(&self, dir: &Path) -> std::io::Result<()> {
+        sichern(dir, &chrono::Local::now().format("%Y-%m-%d").to_string());
         let tmp = dir.join("bestand.json.tmp");
         std::fs::write(&tmp, serde_json::to_string_pretty(self).map_err(std::io::Error::other)?)?;
         std::fs::rename(tmp, Self::pfad(dir))
@@ -382,6 +384,31 @@ pub fn einzelverkauf(v: &Valuation, kosten_je_teil: f64) -> Option<Einzelverkauf
         gewinn_moeglich: v.possible - einstand - (genannt + geschaetzt) as f64 * kosten_je_teil,
         zubrot: zubrot.max(0.0),
     })
+}
+
+/// So viele Tagessicherungen bleiben liegen
+pub const SICHERUNGEN: usize = 14;
+
+/// Tagessicherung des alten Stands als `sicherung/bestand-<tag>.json`, ältere als die letzten 14 werden gelöscht
+fn sichern(dir: &Path, tag: &str) {
+    let alt = dir.join("bestand.json");
+    let ordner = dir.join("sicherung");
+    let ziel = ordner.join(format!("bestand-{tag}.json"));
+    if !alt.exists() || ziel.exists() || std::fs::create_dir_all(&ordner).is_err() {
+        return;
+    }
+    let _ = std::fs::copy(&alt, &ziel);
+    let mut alle: Vec<_> = std::fs::read_dir(&ordner)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("bestand-") && n.ends_with(".json")))
+        .collect();
+    alle.sort();
+    while alle.len() > SICHERUNGEN {
+        let _ = std::fs::remove_file(alle.remove(0));
+    }
 }
 
 /// Höchstes Gebot für eine Anzeige, damit nach Fahrt und Kosten je Teil noch `ziel` Euro Gewinn bleiben.
@@ -792,6 +819,25 @@ mod tests {
         assert!(text.contains("Zustand: mit OVP\n"));
         assert!(text.contains("Preis: 230 € VB"));
         assert!(text.contains("Abholung in 71083 Herrenberg."));
+    }
+
+    #[test]
+    fn tagessicherung() {
+        let dir = std::env::temp_dir().join(format!("pc-check-sicherung-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sicherung")).unwrap();
+        for i in 0..20 {
+            std::fs::write(dir.join("sicherung").join(format!("bestand-2026-01-{i:02}.json")), "{}").unwrap();
+        }
+        std::fs::write(dir.join("bestand.json"), "{\"naechste_id\":7}").unwrap();
+        sichern(&dir, "2026-12-24");
+        assert_eq!(std::fs::read_to_string(dir.join("sicherung/bestand-2026-12-24.json")).unwrap(), "{\"naechste_id\":7}");
+        assert_eq!(std::fs::read_dir(dir.join("sicherung")).unwrap().count(), SICHERUNGEN);
+        assert!(!dir.join("sicherung/bestand-2026-01-00.json").exists(), "älteste gelöscht");
+        std::fs::write(dir.join("bestand.json"), "{\"naechste_id\":8}").unwrap();
+        sichern(&dir, "2026-12-24");
+        assert!(std::fs::read_to_string(dir.join("sicherung/bestand-2026-12-24.json")).unwrap().contains(":7"), "nur einmal am Tag");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
