@@ -369,6 +369,7 @@ impl App {
         ui.add_space(4.0);
         let rows: Vec<AdRecord> = self.visible().into_iter().cloned().collect();
         let mut clicked: Option<String> = None;
+        let mut markiert: Option<(String, Option<bool>, Option<bool>)> = None;
         let title_w = (ui.available_width() - 470.0).max(260.0);
         // Text in der Liste nicht markierbar, sonst schluckt die Textauswahl den Klick auf die Zeile
         ui.style_mut().interaction.selectable_labels = false;
@@ -461,8 +462,26 @@ impl App {
                     if resp.clicked() {
                         clicked = Some(a.id.clone());
                     }
+                    // Rechtsklick: schnell sortieren, ohne die Detailansicht
+                    resp.context_menu(|ui| {
+                        if ui.button("Anzeige öffnen").clicked() {
+                            let _ = open::that(&a.url);
+                            ui.close();
+                        }
+                        if ui.button(if a.starred { "Nicht mehr merken" } else { "Merken" }).clicked() {
+                            markiert = Some((a.id.clone(), Some(!a.starred), None));
+                            ui.close();
+                        }
+                        if ui.button(if a.hidden { "Einblenden" } else { "Ausblenden" }).clicked() {
+                            markiert = Some((a.id.clone(), None, Some(!a.hidden)));
+                            ui.close();
+                        }
+                    });
                 });
             });
+        if let Some((id, starred, hidden)) = markiert {
+            self.send(Cmd::Mark { id, starred, hidden, note: None });
+        }
         if let Some(id) = clicked {
             // Die Detailansicht wird vor der Liste gezeichnet -> neu zeichnen, damit sie sofort erscheint
             self.selected = Some(id);
