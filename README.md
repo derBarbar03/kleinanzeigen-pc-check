@@ -51,6 +51,10 @@ Titel, Text und Preisvorschlag für Kleinanzeigen in die Zwischenablage, der Tex
 Wiederverkauf. „eBay“ öffnet die verkauften Angebote zum Teil, „KA“ die aktuellen Angebote auf Kleinanzeigen, also die Konkurrenz. „Als CSV“ speichert den ganzen Bestand für Excel. Gespeichert wird
 in `bestand.json` im Datenordner.
 
+**Verhandeln**: Die Detailansicht zeigt, wie viel man höchstens bieten sollte, damit nach Fahrt und Kosten je Teil der
+Mindestgewinn aus den Deal-Einstellungen bleibt. „Nachricht kopieren“ legt eine freundliche Anfrage mit Angebot in die
+Zwischenablage: bei VB 90 % vom Preis, sonst der Preis, nie mehr als das Höchstgebot.
+
 **Einzelverkauf**: Die Sortierung „Ausschlachten“ ordnet die Liste nach dem Gewinn beim Einzelverkauf inklusive Netzteil, Gehäuse
 und HDDs. In der Detailansicht steht, was der Einzelverkauf nach Preis, Fahrt und Kosten je Teil bringt, mit und ohne
 Schätzungen, dazu der Marktwert von Netzteil, Gehäuse und HDDs, die beim Deal nicht eingerechnet werden, beim Verkauf aber Geld

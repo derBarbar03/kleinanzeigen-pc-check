@@ -998,7 +998,30 @@ impl App {
                 ui.label(RichText::new("Preise werden abgefragt …").color(AMBER));
             }
             ui.add_space(6.0);
-            valuation_view(ui, &a.valuation, Some(price_text(&a)));
+            // Verhandeln: höchstens so viel bieten, dass der Mindestgewinn aus den Deal-Einstellungen bleibt
+            if let Some(gebot) = bestand::hoechstgebot(&a.valuation, self.settings.verkauf_kosten, self.settings.deal.min_savings_eur) {
+                ui.horizontal(|ui| {
+                    let r = ui.label(RichText::new(format!("Höchstens bieten {}", euro(gebot))).color(theme::TEXT));
+                    r.on_hover_text(format!(
+                        "Marktwert der genannten Teile minus Fahrt, Kosten je Teil und {} € Mindestgewinn (Einstellungen, Deal)",
+                        self.settings.deal.min_savings_eur
+                    ));
+                    // Bei VB 90 % vom Preis, sonst der Preis, nie über dem Höchstgebot
+                    let angebot = match a.price {
+                        Some(p) if a.negotiable => (p * 0.9).min(gebot),
+                        Some(p) => p.min(gebot),
+                        None => gebot,
+                    };
+                    if ui
+                        .small_button("Nachricht kopieren")
+                        .on_hover_text(format!("Anfrage mit {} Angebot an den Verkäufer, in die Zwischenablage", euro((angebot / 10.0).floor() * 10.0)))
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(bestand::nachricht_an_verkaeufer(&a.title, angebot));
+                        self.status = "Nachricht an den Verkäufer kopiert".into();
+                    }
+                });
+            }
             // Lohnt sich das Ausschlachten? Nach Kosten je Teil, dazu was nicht eingerechnet ist
             if let Some(e) = bestand::einzelverkauf(&a.valuation, self.settings.verkauf_kosten) {
                 if e.teile > 0 && (self.settings.verkauf_kosten > 0.0 || e.zubrot > 0.0) {
@@ -1015,6 +1038,8 @@ impl App {
                     ));
                 }
             }
+            ui.add_space(4.0);
+            valuation_view(ui, &a.valuation, Some(price_text(&a)));
             ui.add_space(8.0);
             travel_view(ui, &a, &self.settings.travel, self.home());
             ui.add_space(6.0);

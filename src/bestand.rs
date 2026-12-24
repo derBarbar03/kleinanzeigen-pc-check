@@ -336,6 +336,26 @@ pub fn einzelverkauf(v: &Valuation, kosten_je_teil: f64) -> Option<Einzelverkauf
     })
 }
 
+/// Höchstes Gebot für eine Anzeige, damit nach Fahrt und Kosten je Teil noch `ziel` Euro Gewinn bleiben.
+/// Gerechnet mit den genau genannten Teilen. `None`, wenn kein Teil einen Marktwert hat oder nichts übrig bleibt.
+pub fn hoechstgebot(v: &Valuation, kosten_je_teil: f64, ziel: f64) -> Option<f64> {
+    let genannt = v.parts.iter().filter(|p| p.origin == Origin::Listed && p.value.is_some()).count();
+    if genannt == 0 {
+        return None;
+    }
+    let gebot = v.worst - v.travel_cost.unwrap_or(0.0) - genannt as f64 * kosten_je_teil - ziel;
+    (gebot >= 1.0).then(|| (gebot / 5.0).floor() * 5.0)
+}
+
+/// Nachricht an den Verkäufer mit einem Angebot, abgerundet auf glatte 10 €
+pub fn nachricht_an_verkaeufer(titel: &str, gebot: f64) -> String {
+    let gebot = ((gebot / 10.0).floor() * 10.0).max(10.0);
+    format!(
+        "Hallo,\n\nist der {} noch zu haben? Ich würde {gebot:.0} € bieten und könnte ihn zeitnah abholen, bar bei Abholung.\n\nViele Grüße",
+        titel.trim()
+    )
+}
+
 /// Glatter Angebotspreis: unter 20 € auf ganze Euro, unter 100 € auf 5 €, darüber auf 10 €
 pub fn glatter_preis(wert: f64) -> f64 {
     let schritt = if wert < 20.0 {
@@ -629,6 +649,31 @@ mod tests {
         assert_eq!(e.gewinn_moeglich, 370.0 - 262.0 - 12.0);
         assert_eq!(e.zubrot, 26.0);
         assert!(einzelverkauf(&Valuation::default(), 4.0).is_none());
+    }
+
+    #[test]
+    fn hoechstgebot_und_nachricht() {
+        let pv = |v: f64, origin: Origin| PartValue {
+            category: Category::Gpu,
+            label: String::new(),
+            origin,
+            value: Some(v),
+            source: String::new(),
+            detail: String::new(),
+            note: None,
+            evidence: String::new(),
+            query: None,
+            ka_url: None,
+            ebay_url: None,
+            gh_url: None,
+            stale: false,
+        };
+        let v = Valuation { parts: vec![pv(220.0, Origin::Listed), pv(90.0, Origin::Listed), pv(60.0, Origin::Estimated)], worst: 310.0, travel_cost: Some(12.0), ..Default::default() };
+        assert_eq!(hoechstgebot(&v, 3.0, 100.0), Some(190.0), "310 - 12 - 6 - 100 = 192, auf 5 € abgerundet");
+        assert_eq!(hoechstgebot(&v, 3.0, 400.0), None);
+        assert_eq!(hoechstgebot(&Valuation::default(), 0.0, 0.0), None);
+        let n = nachricht_an_verkaeufer(" Gaming PC ", 197.0);
+        assert!(n.contains("ist der Gaming PC noch zu haben? Ich würde 190 € bieten"), "{n}");
     }
 
     #[test]
