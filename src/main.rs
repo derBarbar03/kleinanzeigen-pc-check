@@ -403,7 +403,15 @@ impl App {
                     ui.selectable_value(&mut self.sort, s, s.name());
                 }
             });
-            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Suchen").desired_width(220.0));
+            let suche = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Suchen · Strg+F").desired_width(220.0));
+            // Strg+F springt in die Suche, Esc leert sie
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+                suche.request_focus();
+            }
+            if (suche.has_focus() || suche.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.search.clear();
+                suche.surrender_focus();
+            }
             if ui.button("Als CSV").on_hover_text("Die angezeigte Liste für Excel, gespeichert unter Downloads").clicked() {
                 self.csv_exportieren();
             }
