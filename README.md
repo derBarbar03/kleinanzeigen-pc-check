@@ -48,7 +48,8 @@ eines Kaufs noch offen, kopiert „Aufrüstkit“ ein gemeinsames Inserat für C
 erwartete Rendite, unten auf der Seite je Kategorie, wie viele Teile verkauft sind, zu wie viel Prozent vom Marktwert und nach wie
 vielen Tagen: So lassen sich die nächsten Preise besser ansetzen. Gehäuse bekommen im Inserat „nur Abholung“. „Inserat“ kopiert
 Titel, Text und Preisvorschlag für Kleinanzeigen in die Zwischenablage, der Text unter jedem Inserat steht in den Einstellungen unter
-Wiederverkauf. „eBay“ öffnet die verkauften Angebote zum Teil, „KA“ die aktuellen Angebote auf Kleinanzeigen, also die Konkurrenz. „Als CSV“ speichert den ganzen Bestand für Excel. Gespeichert wird
+Wiederverkauf. „eBay“ öffnet die verkauften Angebote zum Teil, „KA“ die aktuellen Angebote auf Kleinanzeigen, also die Konkurrenz. „Als CSV“ speichert den ganzen Bestand für Excel. Die Auswahl über der Liste zeigt offene Teile, nur Lager, nur inserierte, lange
+inserierte (ab 21 Tagen), verkaufte oder alles. Gespeichert wird
 in `bestand.json` im Datenordner.
 
 **Verhandeln**: Die Detailansicht zeigt, wie viel man höchstens bieten sollte, damit nach Fahrt und Kosten je Teil der

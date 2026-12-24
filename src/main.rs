@@ -156,8 +156,8 @@ struct App {
     fenstertitel: String,
     /// Gekaufte PCs und ihre Teile für den Wiederverkauf
     bestand: Bestand,
-    /// Abgeschlossene Käufe auf der Bestandsseite zeigen
-    bestand_alle: bool,
+    /// Welche Teile die Bestandsseite zeigt
+    bestand_ansicht: bestand::Ansicht,
     /// Kauf, dessen Entfernen noch bestätigt werden muss
     kauf_entfernen: Option<u64>,
     /// Laufende Abfrage von Marktwerten für Teile im Bestand: Teil-ID, Wert, eBay-Link, Quelle
@@ -218,7 +218,7 @@ impl App {
             gewaehlt: None,
             fenstertitel: String::new(),
             bestand: Bestand::laden(&data_dir()),
-            bestand_alle: false,
+            bestand_ansicht: bestand::Ansicht::Offen,
             kauf_entfernen: None,
             wert_rx: None,
         }
@@ -680,7 +680,11 @@ impl App {
                     Err(e) => format!("CSV nicht gespeichert · {e}"),
                 };
             }
-            ui.checkbox(&mut self.bestand_alle, "Abgeschlossene zeigen");
+            egui::ComboBox::from_id_salt("bestand_ansicht").selected_text(self.bestand_ansicht.name()).show_ui(ui, |ui| {
+                for a in bestand::Ansicht::ALLE {
+                    ui.selectable_value(&mut self.bestand_ansicht, a, a.name());
+                }
+            });
         });
         ui.add_space(10.0);
         if self.bestand.kaeufe.is_empty() {
@@ -695,7 +699,7 @@ impl App {
         let ort = self.settings.location.clone();
         let fuss = self.settings.inserat_fuss.clone();
         let verkauf_kosten = self.settings.verkauf_kosten;
-        let alle = self.bestand_alle;
+        let ansicht = self.bestand_ansicht;
         let anzeigen = &self.ads;
         let wert_laeuft = self.wert_rx.is_some();
         let mut abfragen: Vec<(u64, Option<pc_check::model::Category>, String)> = Vec::new();
@@ -707,7 +711,7 @@ impl App {
         }
         let mut frage = self.kauf_entfernen;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            for k in self.bestand.kaeufe.iter_mut().rev().filter(|k| alle || !k.fertig()) {
+            for k in self.bestand.kaeufe.iter_mut().rev().filter(|k| ansicht.zeigt_kauf(k, jetzt)) {
                 egui::Frame::new().fill(theme::CARD).stroke(egui::Stroke::new(1.0, theme::BORDER)).corner_radius(theme::RADIUS).inner_margin(12).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.push_id(k.id, |ui| {
@@ -774,7 +778,7 @@ impl App {
                             }
                             ui.end_row();
                             let mut weg = None;
-                            for t in k.teile.iter_mut() {
+                            for t in k.teile.iter_mut().filter(|t| ansicht.zeigt(t, jetzt)) {
                                 geaendert |= ui.add(egui::TextEdit::singleline(&mut t.name).id_salt(("teil", t.id)).min_size(egui::vec2(260.0, 0.0)).desired_width(260.0)).changed();
                                 let r = euro_optional_r(ui, &mut t.schaetzung);
                                 geaendert |= r.changed();

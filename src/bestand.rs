@@ -106,6 +106,52 @@ impl Teil {
     }
 }
 
+/// Welche Teile die Bestandsseite zeigt
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ansicht {
+    #[default]
+    Offen,
+    Lager,
+    Inseriert,
+    LangeInseriert,
+    Verkauft,
+    Alle,
+}
+
+impl Ansicht {
+    pub const ALLE: [Ansicht; 6] = [Ansicht::Offen, Ansicht::Lager, Ansicht::Inseriert, Ansicht::LangeInseriert, Ansicht::Verkauft, Ansicht::Alle];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Ansicht::Offen => "Offene Teile",
+            Ansicht::Lager => "Nur im Lager",
+            Ansicht::Inseriert => "Nur inseriert",
+            Ansicht::LangeInseriert => "Lange inseriert",
+            Ansicht::Verkauft => "Verkauft",
+            Ansicht::Alle => "Alles",
+        }
+    }
+
+    pub fn zeigt(self, t: &Teil, jetzt: i64) -> bool {
+        match self {
+            Ansicht::Offen => t.status.offen(),
+            Ansicht::Lager => t.status == Status::Lager,
+            Ansicht::Inseriert => t.status == Status::Inseriert,
+            Ansicht::LangeInseriert => t.tage_inseriert(jetzt).is_some_and(|d| d >= LANGE_INSERIERT_TAGE),
+            Ansicht::Verkauft => t.status == Status::Verkauft,
+            Ansicht::Alle => true,
+        }
+    }
+
+    /// Ein Kauf erscheint, wenn eines seiner Teile passt. Käufe ohne Teile nur bei Offen und Alles, sonst fänden neue nie hinein.
+    pub fn zeigt_kauf(self, k: &Kauf, jetzt: i64) -> bool {
+        if k.teile.is_empty() {
+            return matches!(self, Ansicht::Offen | Ansicht::Alle);
+        }
+        k.teile.iter().any(|t| self.zeigt(t, jetzt))
+    }
+}
+
 /// Marktwerte eines Kaufs aus der Anzeige auffrischen: Die Preise kommen oft erst nach dem Kauf.
 /// Zuordnung über Kategorie und Name. Gibt die Zahl der geänderten Teile zurück.
 pub fn marktwerte_uebernehmen(kauf: &mut Kauf, a: &AdRecord) -> usize {
@@ -574,6 +620,17 @@ mod tests {
         assert_eq!(k.rendite().map(|r| r.round()), Some(10.0), "220 - 200 = +20 auf 200");
         let s = statistik(&Bestand { kaeufe: vec![k], naechste_id: 0 });
         assert_eq!(s, vec![KategorieStat { kategorie: Category::Gpu, verkauft: 1, zum_marktwert: Some(1.1), tage: Some(6.0) }]);
+    }
+
+    #[test]
+    fn ansichten() {
+        let jetzt = 100 * 86_400;
+        let lange = Teil { status: Status::Inseriert, inseriert_am: Some(jetzt - 30 * 86_400), ..Default::default() };
+        let frisch = Teil { status: Status::Inseriert, inseriert_am: Some(jetzt - 2 * 86_400), ..Default::default() };
+        assert!(Ansicht::LangeInseriert.zeigt(&lange, jetzt) && !Ansicht::LangeInseriert.zeigt(&frisch, jetzt));
+        assert!(Ansicht::Offen.zeigt(&frisch, jetzt) && !Ansicht::Verkauft.zeigt(&frisch, jetzt));
+        let leer = Kauf::default();
+        assert!(Ansicht::Offen.zeigt_kauf(&leer, jetzt) && !Ansicht::Verkauft.zeigt_kauf(&leer, jetzt));
     }
 
     #[test]
