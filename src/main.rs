@@ -523,6 +523,10 @@ impl App {
                             let _ = open::that(&a.url);
                             ui.close();
                         }
+                        if ui.button("Link kopieren").clicked() {
+                            ui.ctx().copy_text(a.url.clone());
+                            ui.close();
+                        }
                         if ui.button(if a.starred { "Nicht mehr merken" } else { "Merken" }).clicked() {
                             markiert = Some((a.id.clone(), Some(!a.starred), None));
                             ui.close();
