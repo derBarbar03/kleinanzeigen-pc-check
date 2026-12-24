@@ -771,15 +771,19 @@ impl App {
                                 abfragen = k.teile.iter().filter(|t| t.status.offen()).map(|t| (t.id, t.kategorie, t.name.replace(" (nicht genau genannt)", ""))).collect();
                             }
                         });
+                        geaendert |= ui.add(egui::TextEdit::singleline(&mut k.notiz).id_salt(("notiz", k.id)).desired_width(f32::INFINITY).hint_text("Notiz zum Kauf")).changed();
                         ui.add_space(4.0);
-                        egui::Grid::new("teile").num_columns(8).spacing([10.0, 4.0]).striped(true).show(ui, |ui| {
-                            for t in ["Teil", "Marktwert", "Status", "Angebot", "Erlös", "Kosten", "", ""] {
+                        egui::Grid::new("teile").num_columns(9).spacing([10.0, 4.0]).striped(true).show(ui, |ui| {
+                            for t in ["Teil", "Zustand", "Marktwert", "Status", "Angebot", "Erlös", "Kosten", "", ""] {
                                 ui.label(RichText::new(t).small().color(theme::TEXT_MUTED));
                             }
                             ui.end_row();
                             let mut weg = None;
                             for t in k.teile.iter_mut().filter(|t| ansicht.zeigt(t, jetzt)) {
                                 geaendert |= ui.add(egui::TextEdit::singleline(&mut t.name).id_salt(("teil", t.id)).min_size(egui::vec2(260.0, 0.0)).desired_width(260.0)).changed();
+                                geaendert |= ui
+                                    .add(egui::TextEdit::singleline(&mut t.zustand).id_salt(("zustand", t.id)).min_size(egui::vec2(150.0, 0.0)).desired_width(150.0).hint_text("fürs Inserat"))
+                                    .changed();
                                 let r = euro_optional_r(ui, &mut t.schaetzung);
                                 geaendert |= r.changed();
                                 if !t.quelle.is_empty() {

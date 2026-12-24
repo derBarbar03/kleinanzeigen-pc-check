@@ -62,6 +62,8 @@ pub struct Teil {
     pub quelle: String,
     /// Suche auf Kleinanzeigen: was die Konkurrenz gerade verlangt
     pub ka_link: Option<String>,
+    /// Zustand fürs Inserat, etwa "mit OVP und Rechnung"
+    pub zustand: String,
 }
 
 /// Ab so vielen Tagen im Inserat lohnt es sich, den Preis zu senken
@@ -434,6 +436,9 @@ pub fn inserat(teil: &Teil, fuss: &str, ort: &str) -> (String, String, Option<f6
         None => "Teil",
     };
     let mut text = format!("Verkaufe {name}.\n\n{art} aus einem PC ausgebaut, gebraucht und voll funktionsfähig.\n");
+    if !teil.zustand.trim().is_empty() {
+        text.push_str(&format!("Zustand: {}\n", teil.zustand.trim()));
+    }
     if teil.kategorie == Some(Category::Case) {
         text.push_str("Wegen der Größe nur Abholung.\n");
     }
@@ -773,11 +778,18 @@ mod tests {
         assert_eq!(glatter_preis(13.4), 13.0);
         assert_eq!(glatter_preis(87.0), 85.0);
         assert_eq!(glatter_preis(226.0), 230.0);
-        let t = Teil { kategorie: Some(Category::Gpu), name: "NVIDIA GeForce RTX 3060 (nicht genau genannt)".into(), schaetzung: Some(226.0), ..Default::default() };
+        let t = Teil {
+            kategorie: Some(Category::Gpu),
+            name: "NVIDIA GeForce RTX 3060 (nicht genau genannt)".into(),
+            schaetzung: Some(226.0),
+            zustand: " mit OVP ".into(),
+            ..Default::default()
+        };
         let (titel, text, preis) = inserat(&t, INSERAT_FUSS, " 71083 Herrenberg ");
         assert_eq!(titel, "NVIDIA GeForce RTX 3060");
         assert_eq!(preis, Some(230.0));
         assert!(text.contains("Grafikkarte aus einem PC ausgebaut"));
+        assert!(text.contains("Zustand: mit OVP\n"));
         assert!(text.contains("Preis: 230 € VB"));
         assert!(text.contains("Abholung in 71083 Herrenberg."));
     }

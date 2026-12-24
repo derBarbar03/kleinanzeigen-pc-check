@@ -49,7 +49,7 @@ erwartete Rendite, unten auf der Seite je Kategorie, wie viele Teile verkauft si
 vielen Tagen: So lassen sich die nächsten Preise besser ansetzen. Gehäuse bekommen im Inserat „nur Abholung“. Unter „Verkäufe“ stehen die Verkäufe je Monat und für das laufende Jahr
 Anzahl und Umsatz neben der Meldegrenze der Plattformen an das Finanzamt (30 Verkäufe oder 2.000 € im Jahr, je Plattform, laut
 Plattformen-Steuertransparenzgesetz), ab 80 % gelb. Gezählt wird nur, was im Bestand steht, keine Steuerberatung. „Inserat“ kopiert
-Titel, Text und Preisvorschlag für Kleinanzeigen in die Zwischenablage, der Text unter jedem Inserat steht in den Einstellungen unter
+Titel, Text mit dem eingetragenen Zustand (etwa „mit OVP“) und Preisvorschlag für Kleinanzeigen in die Zwischenablage, der Text unter jedem Inserat steht in den Einstellungen unter
 Wiederverkauf. „eBay“ öffnet die verkauften Angebote zum Teil, „KA“ die aktuellen Angebote auf Kleinanzeigen, also die Konkurrenz. „Als CSV“ speichert den ganzen Bestand für Excel. Die Auswahl über der Liste zeigt offene Teile, nur Lager, nur inserierte, lange
 inserierte (ab 21 Tagen), verkaufte oder alles. Gespeichert wird
 in `bestand.json` im Datenordner.
