@@ -32,6 +32,9 @@ App sie. Wird eine gemerkte Anzeige billiger, kommt eine eigene Meldung „Preis
 
 **Meldungen**: Deals kommen als Windows-Benachrichtigung, ein Klick öffnet die Anzeige. Dazu auf Wunsch über Telegram.
 
+**CSV**: „Als CSV“ über der Liste speichert die angezeigten Anzeigen mit Preis, Werten, Differenz, Status, Notiz und Link unter
+Downloads, mit Semikolon für Excel.
+
 | Reiter | Inhalt |
 |---|---|
 | Anzeigen | Liste mit Preis, Worst Case, möglichem Wert, Differenz und Status. Filter: Deals, mögliche Deals, Komplett-PCs, Offline |

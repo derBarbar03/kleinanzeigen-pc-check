@@ -362,6 +362,9 @@ impl App {
                 }
             });
             ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Suchen").desired_width(220.0));
+            if ui.button("Als CSV").on_hover_text("Die angezeigte Liste für Excel, gespeichert unter Downloads").clicked() {
+                self.csv_exportieren();
+            }
         });
         ui.add_space(4.0);
         let rows: Vec<AdRecord> = self.visible().into_iter().cloned().collect();
@@ -465,6 +468,20 @@ impl App {
             self.selected = Some(id);
             ui.ctx().request_repaint();
         }
+    }
+
+    /// Angezeigte Liste als CSV unter Downloads, danach den Ordner öffnen
+    fn csv_exportieren(&mut self) {
+        let csv = pc_check::export::anzeigen_csv(self.visible());
+        let dir = dirs::download_dir().unwrap_or_else(|| self.dir.clone());
+        let pfad = dir.join(format!("pc-check-anzeigen-{}.csv", chrono::Local::now().format("%Y-%m-%d")));
+        self.status = match std::fs::write(&pfad, csv) {
+            Ok(()) => {
+                let _ = open::that(&dir);
+                format!("CSV gespeichert · {}", pfad.display())
+            }
+            Err(e) => format!("CSV nicht gespeichert · {e}"),
+        };
     }
 
     fn detail(&mut self, ui: &mut egui::Ui) {

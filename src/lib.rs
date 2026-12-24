@@ -8,6 +8,7 @@ macro_rules! re {
 }
 
 pub mod ebay;
+pub mod export;
 pub mod extract;
 pub mod geizhals;
 pub mod kleinanzeigen;
