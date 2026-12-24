@@ -560,8 +560,16 @@ impl State {
     }
 
     /// Meldet einen Deal als Windows-Benachrichtigung und über Telegram. `true`, wenn mindestens ein Weg geklappt hat.
+    fn ruhe(&self) -> bool {
+        self.settings.ruhezeit(chrono::Timelike::hour(&chrono::Local::now()))
+    }
+
     fn notify(&self, rec: &AdRecord) -> bool {
         if self.settings.ausgeschlossen(rec) {
+            return false;
+        }
+        if self.ruhe() {
+            self.log(format!("Ruhezeit · Deal nicht gemeldet: {}", rec.title));
             return false;
         }
         let windows = self.settings.windows_notify && crate::melden::windows(rec);
@@ -570,6 +578,9 @@ impl State {
 
     /// Preissenkung einer gemerkten Anzeige über Windows und Telegram melden
     fn preis_gesenkt_melden(&self, rec: &AdRecord, alt: f64) {
+        if self.ruhe() {
+            return;
+        }
         let kopf = format!("Preis gesenkt · {alt:.0} € -> {}", rec.price_text);
         if self.settings.windows_notify {
             crate::melden::windows_text(&kopf, &format!("{}\n{}", rec.title, rec.location), &rec.url);

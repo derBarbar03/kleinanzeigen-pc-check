@@ -85,6 +85,10 @@ pub struct Settings {
     pub windows_notify: bool,
     /// Wörter, durch Komma getrennt: Anzeigen mit einem davon in Titel oder Beschreibung gelten als ausgeblendet
     pub exclude_words: String,
+    /// Ruhezeit von `ruhe_von` bis `ruhe_bis` Uhr: keine Windows-Meldungen und Telegram-Nachrichten
+    pub ruhe_an: bool,
+    pub ruhe_von: u32,
+    pub ruhe_bis: u32,
     pub autostart: bool,
     /// Eigene Akzentfarbe, sonst Windows-Akzentfarbe
     pub accent: Option<[u8; 3]>,
@@ -112,6 +116,9 @@ impl Default for Settings {
             telegram_chat: String::new(),
             windows_notify: true,
             exclude_words: String::new(),
+            ruhe_an: false,
+            ruhe_von: 22,
+            ruhe_bis: 7,
             autostart: false,
             accent: None,
         }
@@ -173,6 +180,17 @@ impl Settings {
     /// Wörter aus "Ausschließen", klein geschrieben
     pub fn ausschluss_woerter(&self) -> Vec<String> {
         self.exclude_words.split(',').map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect()
+    }
+
+    /// Liegt die Stunde (0 bis 23, Ortszeit) in der eingeschalteten Ruhezeit? Auch über Mitternacht.
+    pub fn ruhezeit(&self, stunde: u32) -> bool {
+        let (von, bis) = (self.ruhe_von, self.ruhe_bis);
+        self.ruhe_an
+            && match von.cmp(&bis) {
+                std::cmp::Ordering::Equal => false,
+                std::cmp::Ordering::Less => (von..bis).contains(&stunde),
+                std::cmp::Ordering::Greater => stunde >= von || stunde < bis,
+            }
     }
 
     /// Enthält die Anzeige eines der Ausschlusswörter?
@@ -294,6 +312,17 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ruhezeit_ueber_mitternacht() {
+        let mut s = Settings::default();
+        assert!(!s.ruhezeit(23));
+        s.ruhe_an = true;
+        assert!(s.ruhezeit(22) && s.ruhezeit(0) && s.ruhezeit(6) && !s.ruhezeit(7) && !s.ruhezeit(21));
+        s.ruhe_von = 9;
+        s.ruhe_bis = 17;
+        assert!(s.ruhezeit(9) && s.ruhezeit(16) && !s.ruhezeit(17) && !s.ruhezeit(8));
+    }
 
     #[test]
     fn ausschlusswoerter() {

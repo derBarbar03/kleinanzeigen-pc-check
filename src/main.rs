@@ -837,6 +837,16 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
         ui.label("Windows");
         ui.checkbox(&mut s.windows_notify, "Deals als Benachrichtigung · Klick öffnet die Anzeige");
         ui.end_row();
+        ui.label("Ruhezeit");
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut s.ruhe_an, "von");
+            ui.add_enabled(s.ruhe_an, egui::DragValue::new(&mut s.ruhe_von).range(0..=23).suffix(" Uhr"));
+            ui.label("bis");
+            ui.add_enabled(s.ruhe_an, egui::DragValue::new(&mut s.ruhe_bis).range(0..=23).suffix(" Uhr"));
+        })
+        .response
+        .on_hover_text("Keine Windows-Meldungen und Telegram-Nachrichten. Die Überwachung läuft weiter, Deals stehen in der Liste");
+        ui.end_row();
         ui.label("Telegram");
         ui.checkbox(&mut s.telegram_enabled, "Deals an einen Telegram-Bot schicken");
         ui.end_row();

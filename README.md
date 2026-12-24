@@ -35,6 +35,9 @@ App sie. Wird eine gemerkte Anzeige billiger, kommt eine eigene Meldung „Preis
 
 **Meldungen**: Deals kommen als Windows-Benachrichtigung, ein Klick öffnet die Anzeige. Dazu auf Wunsch über Telegram.
 
+**Ruhezeit**: Unter Meldungen, etwa von 22 bis 7 Uhr: keine Windows-Meldungen und Telegram-Nachrichten, die Überwachung läuft
+weiter und Deals stehen in der Liste.
+
 **CSV**: „Als CSV“ über der Liste speichert die angezeigten Anzeigen mit Preis, Werten, Differenz, Status, Notiz und Link unter
 Downloads, mit Semikolon für Excel.
 
