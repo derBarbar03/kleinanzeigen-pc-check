@@ -36,6 +36,15 @@ App sie. Wird eine gemerkte Anzeige billiger, kommt eine eigene Meldung „Preis
 
 **Meldungen**: Deals kommen als Windows-Benachrichtigung, ein Klick öffnet die Anzeige. Dazu auf Wunsch über Telegram, „Testnachricht senden“ prüft Bot-Token und Chat-ID, das Ergebnis steht im Protokoll.
 
+**Bestand und Wiederverkauf**: Wer einen PC kauft und die Teile einzeln verkauft, wählt in der Detailansicht „Gekauft · in den
+Bestand“. Kaufpreis, Fahrtkosten und alle erkannten Teile mit ihrem Marktwert landen auf der Seite **Bestand**. Dort hat jedes Teil
+einen Status (im Lager, inseriert, verkauft, behalten), ein Angebot, den Erlös und die Kosten beim Verkauf. Oben stehen investiert,
+erlöst, Gewinn bisher, Wert im Lager, verkaufte und offene Teile und wie viele Tage ein Teil im Schnitt bis zum Verkauf braucht.
+„Verkauft“ belegt Datum, Erlös (Angebot oder glatter Marktwert) und die Kosten je Teil aus den Einstellungen vor. „Inserat“ kopiert
+Titel, Text und Preisvorschlag für Kleinanzeigen in die Zwischenablage, der Text unter jedem Inserat steht in den Einstellungen unter
+Wiederverkauf. „eBay“ öffnet die verkauften Angebote zum Teil. „Als CSV“ speichert den ganzen Bestand für Excel. Gespeichert wird
+in `bestand.json` im Datenordner.
+
 **Neu**: Anzeigen, die seit dem letzten Start der App gefunden wurden, tragen ein „Neu“ in der Akzentfarbe, der Filter „Neu seit
 dem letzten Start“ zeigt nur sie.
 

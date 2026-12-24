@@ -91,6 +91,10 @@ pub struct Settings {
     pub ruhe_bis: u32,
     /// Zeitpunkt des letzten Starts im Format von `first_seen`: Was danach gefunden wurde, gilt als neu
     pub letzter_start: String,
+    /// Wiederverkauf: Kosten je verkauftem Teil (Versand, Verpackung), vorbelegt beim Verkauf
+    pub verkauf_kosten: f64,
+    /// Wiederverkauf: Text unter jedem Inserat, `{ort}` steht für den eigenen Ort
+    pub inserat_fuss: String,
     pub autostart: bool,
     /// Eigene Akzentfarbe, sonst Windows-Akzentfarbe
     pub accent: Option<[u8; 3]>,
@@ -122,6 +126,8 @@ impl Default for Settings {
             ruhe_von: 22,
             ruhe_bis: 7,
             letzter_start: String::new(),
+            verkauf_kosten: 0.0,
+            inserat_fuss: crate::bestand::INSERAT_FUSS.to_string(),
             autostart: false,
             accent: None,
         }

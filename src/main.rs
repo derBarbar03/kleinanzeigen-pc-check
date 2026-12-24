@@ -9,6 +9,7 @@ use pc_check::market::{MarketService, PriceBasis};
 use pc_check::model::Extraction;
 use pc_check::monitor::{self, Cmd, Event, Stats, Worker};
 use pc_check::net::Fetcher;
+use pc_check::bestand::{self, Bestand, Status};
 use pc_check::store::{data_dir, AdRecord, Settings};
 use pc_check::travel::{fmt_minutes, TravelSettings};
 use pc_check::valuation::{evaluate, Origin, PartValue, Valuation};
@@ -25,6 +26,7 @@ use umgebung::theme::{self, BLUE, PROGRESS as GREEN, RED, YELLOW as AMBER};
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
     Ads,
+    Bestand,
     Analyze,
     Settings,
     Log,
@@ -147,6 +149,12 @@ struct App {
     gewaehlt: Option<(String, Instant)>,
     /// Zuletzt gesetzter Fenstertitel. Die App-Umgebung zeigt ihn im Tab und auf der Kachel.
     fenstertitel: String,
+    /// Gekaufte PCs und ihre Teile für den Wiederverkauf
+    bestand: Bestand,
+    /// Abgeschlossene Käufe auf der Bestandsseite zeigen
+    bestand_alle: bool,
+    /// Kauf, dessen Entfernen noch bestätigt werden muss
+    kauf_entfernen: Option<u64>,
 }
 
 impl App {
@@ -202,6 +210,9 @@ impl App {
             neu_ab,
             gewaehlt: None,
             fenstertitel: String::new(),
+            bestand: Bestand::laden(&data_dir()),
+            bestand_alle: false,
+            kauf_entfernen: None,
         }
     }
 
@@ -363,7 +374,7 @@ impl App {
         });
         ui.add_space(14.0);
         ui.spacing_mut().item_spacing.y = 4.0;
-        for (t, name) in [(Tab::Ads, "Anzeigen"), (Tab::Analyze, "Text prüfen"), (Tab::Settings, "Einstellungen"), (Tab::Log, "Protokoll")] {
+        for (t, name) in [(Tab::Ads, "Anzeigen"), (Tab::Bestand, "Bestand"), (Tab::Analyze, "Text prüfen"), (Tab::Settings, "Einstellungen"), (Tab::Log, "Protokoll")] {
             if theme::nav_item(ui, self.tab == t, name, self.accent).clicked() {
                 self.tab = t;
             }
@@ -588,6 +599,188 @@ impl App {
         }
     }
 
+    fn bestand_speichern(&mut self) {
+        if let Err(e) = self.bestand.speichern(&self.dir) {
+            self.status = format!("Bestand nicht gespeichert · {e}");
+        }
+    }
+
+    /// Gekaufte PCs und ihre Teile: Lager, inseriert, verkauft, behalten. Mit Gewinn je Kauf und gesamt.
+    fn bestand_tab(&mut self, ui: &mut egui::Ui) {
+        let summe = self.bestand.summe();
+        ui.horizontal(|ui| {
+            let block = |ui: &mut egui::Ui, wert: String, text: &str, farbe: Color32| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(wert).size(20.0).color(farbe));
+                    ui.label(RichText::new(text).small().color(theme::TEXT_MUTED));
+                });
+                ui.add_space(22.0);
+            };
+            block(ui, euro(summe.investiert), "investiert", theme::TEXT);
+            block(ui, euro(summe.erloes), "erlöst nach Kosten", theme::TEXT);
+            block(ui, euro_vz(summe.gewinn), "Gewinn bisher", if summe.gewinn >= 0.0 { GREEN } else { theme::RED });
+            block(ui, euro(summe.restwert), "Wert im Lager", BLUE);
+            block(ui, format!("{} / {}", summe.verkauft, summe.offen), "Teile verkauft / offen", theme::TEXT);
+            if let Some(t) = summe.tage_bis_verkauf {
+                block(ui, format!("{t:.0} Tage"), "bis zum Verkauf im Schnitt", theme::TEXT);
+            }
+        });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button("Kauf von Hand").on_hover_text("Für einen Kauf außerhalb von PC-Check").clicked() {
+                let id = self.bestand.neue_id();
+                self.bestand.kaeufe.push(bestand::Kauf { id, titel: "Neuer Kauf".into(), datum: chrono::Utc::now().timestamp(), ..Default::default() });
+                self.bestand_speichern();
+            }
+            if ui.button("Als CSV").on_hover_text("Alle Teile mit Status und Erlös, gespeichert unter Downloads").clicked() {
+                let dir = dirs::download_dir().unwrap_or_else(|| self.dir.clone());
+                let pfad = dir.join(format!("pc-check-bestand-{}.csv", chrono::Local::now().format("%Y-%m-%d")));
+                self.status = match std::fs::write(&pfad, bestand::csv(&self.bestand)) {
+                    Ok(()) => {
+                        let _ = open::that(&dir);
+                        format!("CSV gespeichert · {}", pfad.display())
+                    }
+                    Err(e) => format!("CSV nicht gespeichert · {e}"),
+                };
+            }
+            ui.checkbox(&mut self.bestand_alle, "Abgeschlossene zeigen");
+        });
+        ui.add_space(10.0);
+        if self.bestand.kaeufe.is_empty() {
+            ui.label(RichText::new("Noch nichts im Bestand").size(15.0));
+            ui.label(RichText::new("In der Detailansicht einer Anzeige \"Gekauft · in den Bestand\" wählen. Die Teile kommen mit ihrem Marktwert mit.").color(theme::TEXT_MUTED));
+            return;
+        }
+        let jetzt = chrono::Utc::now().timestamp();
+        let mut geaendert = false;
+        let mut kopieren: Option<(String, String)> = None;
+        let mut entfernen: Option<u64> = None;
+        let ort = self.settings.location.clone();
+        let fuss = self.settings.inserat_fuss.clone();
+        let verkauf_kosten = self.settings.verkauf_kosten;
+        let alle = self.bestand_alle;
+        let mut frage = self.kauf_entfernen;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for k in self.bestand.kaeufe.iter_mut().rev().filter(|k| alle || !k.fertig()) {
+                egui::Frame::new().fill(theme::CARD).stroke(egui::Stroke::new(1.0, theme::BORDER)).corner_radius(theme::RADIUS).inner_margin(12).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.push_id(k.id, |ui| {
+                        ui.horizontal(|ui| {
+                            geaendert |= ui.add(egui::TextEdit::singleline(&mut k.titel).desired_width(280.0).font(egui::TextStyle::Body)).changed();
+                            if !k.url.is_empty() {
+                                ui.hyperlink_to("Anzeige ->", &k.url);
+                            }
+                            ui.label(RichText::new(fmt_tag(k.datum)).small().color(theme::TEXT_MUTED));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if frage == Some(k.id) {
+                                    if ui.button("Abbrechen").clicked() {
+                                        frage = None;
+                                    }
+                                    if theme::action_button(ui, "Wirklich entfernen", theme::RED).clicked() {
+                                        entfernen = Some(k.id);
+                                    }
+                                } else if ui.small_button("Entfernen").clicked() {
+                                    frage = Some(k.id);
+                                }
+                            });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Kaufpreis");
+                            geaendert |= ui.add(euro_feld(&mut k.preis)).changed();
+                            ui.label("Fahrt");
+                            geaendert |= ui.add(euro_feld(&mut k.fahrt)).changed();
+                            ui.add_space(12.0);
+                            let g = k.gewinn();
+                            ui.label(RichText::new(format!("Gewinn bisher {}", euro_vz(g))).color(if g >= 0.0 { GREEN } else { theme::RED }));
+                            ui.label(RichText::new(format!("· erwartet {}", euro_vz(k.erwartet()))).color(theme::TEXT_MUTED))
+                                .on_hover_text("Wenn die offenen Teile zum Angebot oder Marktwert verkauft werden");
+                        });
+                        ui.add_space(4.0);
+                        egui::Grid::new("teile").num_columns(8).spacing([10.0, 4.0]).striped(true).show(ui, |ui| {
+                            for t in ["Teil", "Marktwert", "Status", "Angebot", "Erlös", "Kosten", "", ""] {
+                                ui.label(RichText::new(t).small().color(theme::TEXT_MUTED));
+                            }
+                            ui.end_row();
+                            let mut weg = None;
+                            for t in k.teile.iter_mut() {
+                                geaendert |= ui.add(egui::TextEdit::singleline(&mut t.name).id_salt(("teil", t.id)).min_size(egui::vec2(260.0, 0.0)).desired_width(260.0)).changed();
+                                geaendert |= euro_optional(ui, &mut t.schaetzung);
+                                let vorher = t.status;
+                                egui::ComboBox::from_id_salt(("status", t.id)).width(100.0).selected_text(t.status.name()).show_ui(ui, |ui| {
+                                    for st in Status::ALLE {
+                                        ui.selectable_value(&mut t.status, st, st.name());
+                                    }
+                                });
+                                if t.status != vorher {
+                                    geaendert = true;
+                                    if t.status == Status::Verkauft {
+                                        // Verkauft: Datum, Erlös und Kosten vorbelegen, ändern lässt sich alles
+                                        t.verkauft_am.get_or_insert(jetzt);
+                                        if t.erloes.is_none() {
+                                            t.erloes = t.angebot.or(t.schaetzung.map(bestand::glatter_preis));
+                                        }
+                                        if t.kosten == 0.0 {
+                                            t.kosten = verkauf_kosten;
+                                        }
+                                    } else {
+                                        t.verkauft_am = None;
+                                    }
+                                }
+                                geaendert |= euro_optional(ui, &mut t.angebot);
+                                geaendert |= euro_optional(ui, &mut t.erloes);
+                                geaendert |= ui.add(euro_feld(&mut t.kosten)).changed();
+                                ui.horizontal(|ui| {
+                                    if ui.small_button("Inserat").on_hover_text("Titel, Text und Preisvorschlag in die Zwischenablage").clicked() {
+                                        let (titel, text, _) = bestand::inserat(t, &fuss, &ort);
+                                        kopieren = Some((t.name.clone(), format!("{titel}\n\n{text}")));
+                                    }
+                                    if let Some(l) = &t.link {
+                                        ui.hyperlink_to(RichText::new("eBay").small(), l).on_hover_text("Verkaufte Angebote auf eBay, zum Prüfen des Preises");
+                                    }
+                                });
+                                if ui.small_button("×").on_hover_text("Teil entfernen").clicked() {
+                                    weg = Some(t.id);
+                                }
+                                ui.end_row();
+                            }
+                            if let Some(id) = weg {
+                                k.teile.retain(|t| t.id != id);
+                                geaendert = true;
+                            }
+                        });
+                        if ui.small_button("+ Teil").clicked() {
+                            // Die ID vergibt der Bestand nach der Schleife, hier nur ein Platzhalter
+                            k.teile.push(bestand::Teil { id: 0, name: "Neues Teil".into(), ..Default::default() });
+                            geaendert = true;
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+            }
+        });
+        self.kauf_entfernen = frage;
+        if let Some(id) = entfernen {
+            self.bestand.kaeufe.retain(|k| k.id != id);
+            self.kauf_entfernen = None;
+            geaendert = true;
+        }
+        // Neuen Teilen eine eigene ID geben
+        let ohne_id: usize = self.bestand.kaeufe.iter().map(|k| k.teile.iter().filter(|t| t.id == 0).count()).sum();
+        for _ in 0..ohne_id {
+            let id = self.bestand.neue_id();
+            if let Some(t) = self.bestand.kaeufe.iter_mut().flat_map(|k| k.teile.iter_mut()).find(|t| t.id == 0) {
+                t.id = id;
+            }
+        }
+        if let Some((name, text)) = kopieren {
+            ui.ctx().copy_text(text);
+            self.status = format!("Inserat für {name} kopiert · Titel, Text und Preis");
+        }
+        if geaendert {
+            self.bestand_speichern();
+        }
+    }
+
     /// Angezeigte Liste als CSV unter Downloads, danach den Ordner öffnen
     fn csv_exportieren(&mut self) {
         let csv = pc_check::export::anzeigen_csv(self.visible());
@@ -637,6 +830,23 @@ impl App {
                 let ausblenden = if a.hidden { "Einblenden" } else { "Ausblenden" };
                 if ui.button(ausblenden).on_hover_text("Ausgeblendete stehen nur unter dem Filter Ausgeblendet").clicked() {
                     self.send(Cmd::Mark { id: a.id.clone(), starred: None, hidden: Some(!a.hidden), note: None });
+                }
+            });
+            // Wiederverkauf: gekauften PC mit seinen Teilen in den Bestand
+            ui.horizontal(|ui| {
+                if self.bestand.hat_anzeige(&a.id) {
+                    ui.label(RichText::new("Im Bestand").color(GREEN));
+                    if ui.button("Bestand öffnen").clicked() {
+                        self.tab = Tab::Bestand;
+                    }
+                } else if ui
+                    .button("Gekauft · in den Bestand")
+                    .on_hover_text("Kaufpreis, Fahrtkosten und alle erkannten Teile mit ihrem Marktwert übernehmen")
+                    .clicked()
+                {
+                    self.bestand.aus_anzeige(&a, chrono::Utc::now().timestamp());
+                    self.bestand_speichern();
+                    self.status = format!("{} im Bestand", a.title);
                 }
             });
             if !a.price_history.is_empty() {
@@ -900,6 +1110,16 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
         ui.label("Ausschließen");
         ui.add(egui::TextEdit::singleline(&mut s.exclude_words).hint_text("z. B. defekt, bastler, suche").desired_width(260.0))
             .on_hover_text("Wörter durch Komma getrennt. Anzeigen mit einem davon in Titel oder Beschreibung landen unter Ausgeblendet und werden nicht gemeldet. Gemerkte bleiben sichtbar.");
+        ui.end_row();
+
+        head(ui, "Wiederverkauf");
+        ui.label("Kosten je Teil");
+        ui.add(egui::DragValue::new(&mut s.verkauf_kosten).range(0.0..=50.0).speed(0.1).suffix(" €"))
+            .on_hover_text("Versand und Verpackung, die du selbst trägst. Wird beim Verkauf eines Teils im Bestand vorbelegt");
+        ui.end_row();
+        ui.label("Text unter Inseraten");
+        ui.add(egui::TextEdit::multiline(&mut s.inserat_fuss).desired_rows(2).desired_width(420.0))
+            .on_hover_text("Steht unter jedem kopierten Inserat. {ort} wird durch deinen Ort ersetzt");
         ui.end_row();
 
         head(ui, "Darstellung");
@@ -1180,6 +1400,7 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(central).show(ui, |ui| {
             let title = match self.tab {
                 Tab::Ads => "Anzeigen",
+                Tab::Bestand => "Bestand",
                 Tab::Analyze => "Text prüfen",
                 Tab::Settings => "Einstellungen",
                 Tab::Log => "Protokoll",
@@ -1188,6 +1409,7 @@ impl eframe::App for App {
             ui.add_space(8.0);
             match self.tab {
                 Tab::Ads => self.ads_tab(ui),
+                Tab::Bestand => self.bestand_tab(ui),
                 Tab::Analyze => self.analyze_tab(ui),
                 Tab::Settings => self.settings_tab(ui),
                 Tab::Log => self.log_tab(ui),
@@ -1246,4 +1468,49 @@ fn main() -> eframe::Result {
         }
         Err(e) => Err(e),
     }
+}
+
+/// Betrag ohne Nachkommastellen: "1.234 €"
+fn euro(v: f64) -> String {
+    let n = v.round() as i64;
+    let ziffern = n.unsigned_abs().to_string();
+    let mut mit = String::new();
+    for (i, c) in ziffern.chars().enumerate() {
+        if i > 0 && (ziffern.len() - i).is_multiple_of(3) {
+            mit.push('.');
+        }
+        mit.push(c);
+    }
+    format!("{}{mit} €", if n < 0 { "-" } else { "" })
+}
+
+/// Betrag mit Vorzeichen: "+120 €", "-35 €"
+fn euro_vz(v: f64) -> String {
+    if v.round() > 0.0 { format!("+{}", euro(v)) } else { euro(v) }
+}
+
+/// Datum ohne Uhrzeit
+fn fmt_tag(t: i64) -> String {
+    chrono::DateTime::from_timestamp(t, 0).map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y").to_string()).unwrap_or_default()
+}
+
+fn euro_feld(v: &mut f64) -> egui::DragValue<'_> {
+    egui::DragValue::new(v).range(0.0..=20_000.0).speed(1.0).max_decimals(2).suffix(" €")
+}
+
+/// Betrag, der fehlen darf: 0 heißt "nicht gesetzt" und zeigt "–"
+fn euro_optional(ui: &mut egui::Ui, v: &mut Option<f64>) -> bool {
+    let mut x = v.unwrap_or(0.0);
+    let r = ui.add(
+        egui::DragValue::new(&mut x)
+            .range(0.0..=20_000.0)
+            .speed(1.0)
+            .max_decimals(2)
+            .custom_formatter(|n, _| if n <= 0.0 { "–".into() } else { format!("{n:.0} €") })
+            .custom_parser(|t| t.trim().trim_end_matches('€').trim().replace(',', ".").parse::<f64>().ok()),
+    );
+    if r.changed() {
+        *v = (x > 0.0).then_some(x);
+    }
+    r.changed()
 }

@@ -1,0 +1,389 @@
+//! Bestand für den Wiederverkauf: gekaufte PCs und ihre Teile, vom Lager bis zum Verkauf.
+//! Gespeichert als `bestand.json` im Datenordner.
+
+use crate::model::Category;
+use crate::store::AdRecord;
+use crate::valuation::Origin;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Status {
+    /// Liegt da, noch nicht inseriert
+    #[default]
+    Lager,
+    /// Inseriert, wartet auf einen Käufer
+    Inseriert,
+    Verkauft,
+    /// Selbst behalten, zählt mit dem Schätzwert als Gegenwert
+    Behalten,
+}
+
+impl Status {
+    pub const ALLE: [Status; 4] = [Status::Lager, Status::Inseriert, Status::Verkauft, Status::Behalten];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Status::Lager => "Im Lager",
+            Status::Inseriert => "Inseriert",
+            Status::Verkauft => "Verkauft",
+            Status::Behalten => "Behalten",
+        }
+    }
+
+    /// Noch zu verkaufen
+    pub fn offen(self) -> bool {
+        matches!(self, Status::Lager | Status::Inseriert)
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Teil {
+    pub id: u64,
+    pub kategorie: Option<Category>,
+    pub name: String,
+    /// Marktwert beim Kauf, aus den Preisen der Anzeige
+    pub schaetzung: Option<f64>,
+    pub status: Status,
+    /// Preis im eigenen Inserat
+    pub angebot: Option<f64>,
+    /// Tatsächlich bekommen
+    pub erloes: Option<f64>,
+    /// Kosten beim Verkauf: Versand, Verpackung, Gebühren
+    pub kosten: f64,
+    /// Unix-Zeit des Verkaufs
+    pub verkauft_am: Option<i64>,
+    /// Suche nach verkauften Angeboten auf eBay, zum Prüfen des Preises vor dem Inserieren
+    pub link: Option<String>,
+}
+
+impl Teil {
+    /// Was der Verkauf nach Kosten gebracht hat
+    pub fn netto(&self) -> f64 {
+        if self.status == Status::Verkauft {
+            self.erloes.unwrap_or(0.0) - self.kosten
+        } else {
+            0.0
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kauf {
+    pub id: u64,
+    pub titel: String,
+    pub url: String,
+    /// ID der Anzeige in PC-Check, leer bei Hand eingetragenen Käufen
+    pub anzeige_id: String,
+    /// Unix-Zeit des Kaufs
+    pub datum: i64,
+    pub preis: f64,
+    /// Fahrtkosten zum Abholen
+    pub fahrt: f64,
+    pub notiz: String,
+    pub teile: Vec<Teil>,
+}
+
+impl Kauf {
+    pub fn kosten(&self) -> f64 {
+        self.preis + self.fahrt
+    }
+
+    /// Erlös aller verkauften Teile nach ihren Kosten
+    pub fn erloes(&self) -> f64 {
+        self.teile.iter().map(Teil::netto).sum()
+    }
+
+    /// Schätzwert der Teile, die noch verkauft werden sollen
+    pub fn restwert(&self) -> f64 {
+        self.teile.iter().filter(|t| t.status.offen()).filter_map(|t| t.angebot.or(t.schaetzung)).sum()
+    }
+
+    /// Schätzwert der behaltenen Teile
+    pub fn behalten(&self) -> f64 {
+        self.teile.iter().filter(|t| t.status == Status::Behalten).filter_map(|t| t.schaetzung).sum()
+    }
+
+    /// Schon verdient: Erlös und behaltene Teile minus Kaufpreis und Fahrt
+    pub fn gewinn(&self) -> f64 {
+        self.erloes() + self.behalten() - self.kosten()
+    }
+
+    /// Erwartet, wenn der Rest zum Angebot oder Schätzwert weggeht
+    pub fn erwartet(&self) -> f64 {
+        self.gewinn() + self.restwert()
+    }
+
+    pub fn fertig(&self) -> bool {
+        !self.teile.is_empty() && self.teile.iter().all(|t| !t.status.offen())
+    }
+}
+
+/// Zahlen über den ganzen Bestand
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Summe {
+    pub investiert: f64,
+    pub erloes: f64,
+    pub gewinn: f64,
+    pub restwert: f64,
+    pub verkauft: usize,
+    pub offen: usize,
+    /// Durchschnittliche Tage vom Kauf bis zum Verkauf eines Teils
+    pub tage_bis_verkauf: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Bestand {
+    pub kaeufe: Vec<Kauf>,
+    pub naechste_id: u64,
+}
+
+impl Bestand {
+    fn pfad(dir: &Path) -> std::path::PathBuf {
+        dir.join("bestand.json")
+    }
+
+    pub fn laden(dir: &Path) -> Bestand {
+        std::fs::read_to_string(Self::pfad(dir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    /// Erst in eine Hilfsdatei, dann umbenennen: Ein Absturz beim Schreiben zerstört den Bestand nicht
+    pub fn speichern(&self, dir: &Path) -> std::io::Result<()> {
+        let tmp = dir.join("bestand.json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self).map_err(std::io::Error::other)?)?;
+        std::fs::rename(tmp, Self::pfad(dir))
+    }
+
+    pub fn neue_id(&mut self) -> u64 {
+        self.naechste_id += 1;
+        self.naechste_id
+    }
+
+    /// Ist diese Anzeige schon im Bestand?
+    pub fn hat_anzeige(&self, anzeige_id: &str) -> bool {
+        !anzeige_id.is_empty() && self.kaeufe.iter().any(|k| k.anzeige_id == anzeige_id)
+    }
+
+    /// Kauf aus einer Anzeige: Preis, Fahrtkosten und alle erkannten Teile mit ihrem Marktwert.
+    /// Geschätzte Teile (nicht genau genannt) kommen mit, der Name sagt es dazu.
+    pub fn aus_anzeige(&mut self, a: &AdRecord, jetzt: i64) -> u64 {
+        let mut teile = Vec::new();
+        for p in &a.valuation.parts {
+            let name = match p.origin {
+                Origin::Estimated => format!("{} (nicht genau genannt)", p.label),
+                _ => p.label.clone(),
+            };
+            teile.push(Teil { id: self.neue_id(), kategorie: Some(p.category), name, schaetzung: p.value, link: p.ebay_url.clone(), ..Default::default() });
+        }
+        let id = self.neue_id();
+        self.kaeufe.push(Kauf {
+            id,
+            titel: a.title.clone(),
+            url: a.url.clone(),
+            anzeige_id: a.id.clone(),
+            datum: jetzt,
+            preis: a.price.unwrap_or(0.0),
+            fahrt: a.valuation.travel_cost.unwrap_or(0.0),
+            notiz: a.note.clone(),
+            teile,
+        });
+        id
+    }
+
+    pub fn summe(&self) -> Summe {
+        let mut s = Summe::default();
+        let mut tage = Vec::new();
+        for k in &self.kaeufe {
+            s.investiert += k.kosten();
+            s.erloes += k.erloes();
+            s.gewinn += k.gewinn();
+            s.restwert += k.restwert();
+            for t in &k.teile {
+                match t.status {
+                    Status::Verkauft => {
+                        s.verkauft += 1;
+                        if let Some(am) = t.verkauft_am {
+                            tage.push(((am - k.datum).max(0) as f64) / 86_400.0);
+                        }
+                    }
+                    st if st.offen() => s.offen += 1,
+                    _ => {}
+                }
+            }
+        }
+        s.tage_bis_verkauf = (!tage.is_empty()).then(|| tage.iter().sum::<f64>() / tage.len() as f64);
+        s
+    }
+}
+
+/// Glatter Angebotspreis: unter 20 € auf ganze Euro, unter 100 € auf 5 €, darüber auf 10 €
+pub fn glatter_preis(wert: f64) -> f64 {
+    let schritt = if wert < 20.0 {
+        1.0
+    } else if wert < 100.0 {
+        5.0
+    } else {
+        10.0
+    };
+    ((wert / schritt).round() * schritt).max(1.0)
+}
+
+/// Standardtext unter jedem Inserat. `{ort}` wird durch den eigenen Ort ersetzt.
+pub const INSERAT_FUSS: &str = "Privatverkauf, daher keine Garantie, Gewährleistung oder Rücknahme.\nVersand gegen Aufpreis möglich, Abholung in {ort}.";
+
+/// Titel, Text und Preisvorschlag für ein Inserat auf Kleinanzeigen
+pub fn inserat(teil: &Teil, fuss: &str, ort: &str) -> (String, String, Option<f64>) {
+    let name = teil.name.replace(" (nicht genau genannt)", "");
+    let preis = teil.angebot.or(teil.schaetzung.map(glatter_preis));
+    let titel: String = name.chars().take(65).collect();
+    let art = match teil.kategorie {
+        Some(Category::Gpu) => "Grafikkarte",
+        Some(Category::Cpu) => "Prozessor",
+        Some(Category::Ram) => "Arbeitsspeicher",
+        Some(Category::Storage) => "Speicher",
+        Some(Category::Mainboard) => "Mainboard",
+        Some(Category::Psu) => "Netzteil",
+        Some(Category::Case) => "Gehäuse",
+        Some(Category::Cooler) => "Kühler",
+        None => "Teil",
+    };
+    let mut text = format!("Verkaufe {name}.\n\n{art} aus einem PC ausgebaut, gebraucht und voll funktionsfähig.\n");
+    if let Some(p) = preis {
+        text.push_str(&format!("\nPreis: {p:.0} € VB\n"));
+    }
+    let fuss = fuss.replace("{ort}", ort.trim());
+    if !fuss.trim().is_empty() {
+        text.push('\n');
+        text.push_str(fuss.trim());
+        text.push('\n');
+    }
+    (titel, text, preis)
+}
+
+/// Bestand als CSV für Excel: eine Zeile je Teil
+pub fn csv(b: &Bestand) -> String {
+    let feld = |s: &str| {
+        let s = s.replace(['\r', '\n'], " ");
+        if s.contains([';', '"']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
+    };
+    let zahl = |v: Option<f64>| v.map(|x| format!("{x:.2}").replace('.', ",")).unwrap_or_default();
+    let datum = |t: Option<i64>| {
+        t.and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y").to_string()).unwrap_or_default()
+    };
+    let mut out = String::from("\u{feff}Kauf;Kaufdatum;Kaufpreis €;Fahrt €;Teil;Kategorie;Schätzung €;Status;Angebot €;Erlös €;Kosten €;Verkauft am\r\n");
+    for k in &b.kaeufe {
+        for t in &k.teile {
+            let zeile = [
+                feld(&k.titel),
+                datum(Some(k.datum)),
+                zahl(Some(k.preis)),
+                zahl(Some(k.fahrt)),
+                feld(&t.name),
+                t.kategorie.map(|c| c.name().to_string()).unwrap_or_default(),
+                zahl(t.schaetzung),
+                t.status.name().to_string(),
+                zahl(t.angebot),
+                zahl(t.erloes),
+                zahl(Some(t.kosten)),
+                datum(t.verkauft_am),
+            ];
+            out.push_str(&zeile.join(";"));
+            out.push_str("\r\n");
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::valuation::PartValue;
+
+    fn teil(name: &str, schaetzung: f64, status: Status, erloes: Option<f64>) -> Teil {
+        Teil { name: name.into(), schaetzung: Some(schaetzung), status, erloes, ..Default::default() }
+    }
+
+    #[test]
+    fn gewinn_und_restwert() {
+        let mut k = Kauf { preis: 300.0, fahrt: 20.0, datum: 0, ..Default::default() };
+        k.teile = vec![
+            Teil { kosten: 5.0, verkauft_am: Some(4 * 86_400), ..teil("RTX 3060", 220.0, Status::Verkauft, Some(230.0)) },
+            teil("Ryzen 5 5600", 90.0, Status::Inseriert, None),
+            Teil { angebot: Some(45.0), ..teil("16 GB DDR4", 40.0, Status::Lager, None) },
+            teil("Netzteil", 30.0, Status::Behalten, None),
+        ];
+        assert_eq!(k.erloes(), 225.0);
+        assert_eq!(k.restwert(), 135.0, "Angebot vor Schätzung");
+        assert_eq!(k.gewinn(), 225.0 + 30.0 - 320.0);
+        assert_eq!(k.erwartet(), k.gewinn() + 135.0);
+        assert!(!k.fertig());
+        let b = Bestand { kaeufe: vec![k], naechste_id: 0 };
+        let s = b.summe();
+        assert_eq!((s.verkauft, s.offen), (1, 2));
+        assert_eq!(s.tage_bis_verkauf, Some(4.0));
+        assert_eq!(s.investiert, 320.0);
+    }
+
+    #[test]
+    fn kauf_aus_anzeige() {
+        let mut a = AdRecord { id: "42".into(), title: "Gaming PC".into(), price: Some(450.0), ..Default::default() };
+        a.valuation.travel_cost = Some(12.0);
+        let pv = |c: Category, label: &str, v: f64, origin: Origin| PartValue {
+            category: c,
+            label: label.into(),
+            origin,
+            value: Some(v),
+            source: String::new(),
+            detail: String::new(),
+            note: None,
+            evidence: String::new(),
+            query: None,
+            ka_url: None,
+            ebay_url: None,
+            gh_url: None,
+            stale: false,
+        };
+        a.valuation.parts = vec![pv(Category::Gpu, "RTX 3060", 220.0, Origin::Listed), pv(Category::Mainboard, "B550", 70.0, Origin::Estimated)];
+        let mut b = Bestand::default();
+        let id = b.aus_anzeige(&a, 1000);
+        let k = b.kaeufe.iter().find(|k| k.id == id).unwrap();
+        assert_eq!((k.preis, k.fahrt, k.teile.len()), (450.0, 12.0, 2));
+        assert_eq!(k.teile[1].name, "B550 (nicht genau genannt)");
+        assert!(b.hat_anzeige("42") && !b.hat_anzeige(""));
+        let ids: std::collections::HashSet<u64> = k.teile.iter().map(|t| t.id).chain([k.id]).collect();
+        assert_eq!(ids.len(), 3, "IDs eindeutig");
+    }
+
+    #[test]
+    fn preise_und_inserat() {
+        assert_eq!(glatter_preis(13.4), 13.0);
+        assert_eq!(glatter_preis(87.0), 85.0);
+        assert_eq!(glatter_preis(226.0), 230.0);
+        let t = Teil { kategorie: Some(Category::Gpu), name: "NVIDIA GeForce RTX 3060 (nicht genau genannt)".into(), schaetzung: Some(226.0), ..Default::default() };
+        let (titel, text, preis) = inserat(&t, INSERAT_FUSS, " 71083 Herrenberg ");
+        assert_eq!(titel, "NVIDIA GeForce RTX 3060");
+        assert_eq!(preis, Some(230.0));
+        assert!(text.contains("Grafikkarte aus einem PC ausgebaut"));
+        assert!(text.contains("Preis: 230 € VB"));
+        assert!(text.contains("Abholung in 71083 Herrenberg."));
+    }
+
+    #[test]
+    fn speichern_und_laden() {
+        let dir = std::env::temp_dir().join(format!("pc-check-bestand-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut b = Bestand::default();
+        let id = b.neue_id();
+        b.kaeufe.push(Kauf { id, titel: "PC; \"alt\"".into(), teile: vec![teil("RAM", 30.0, Status::Lager, None)], ..Default::default() });
+        b.speichern(&dir).unwrap();
+        let geladen = Bestand::laden(&dir);
+        assert_eq!(geladen.kaeufe.len(), 1);
+        assert_eq!(geladen.naechste_id, 1);
+        let c = csv(&geladen);
+        assert!(c.lines().nth(1).unwrap().starts_with("\"PC; \"\"alt\"\"\";"), "{c}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
