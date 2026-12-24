@@ -506,9 +506,18 @@ impl App {
                             if let Some(alt) = preis_vorher(a) {
                                 zeile.push_str(&format!(" · vorher {alt:.0} €"));
                             }
+                            // Anfang der eigenen Notiz, etwa "Samstag anrufen", vorn in Gelb
+                            let notiz = a.note.split_whitespace().collect::<Vec<_>>().join(" ");
+                            let notiz = (!notiz.is_empty()).then(|| {
+                                let kurz: String = notiz.chars().take(24).collect();
+                                if notiz.chars().count() > 24 { format!("{kurz} …") } else { kurz }
+                            });
                             ui.horizontal(|ui| {
                                 if self.ist_neu(a) {
                                     ui.label(RichText::new("Neu").small().color(self.accent));
+                                }
+                                if let Some(n) = &notiz {
+                                    ui.label(RichText::new(n).small().color(theme::YELLOW)).on_hover_text(&a.note);
                                 }
                                 ui.label(RichText::new(zeile).small().weak());
                             });
