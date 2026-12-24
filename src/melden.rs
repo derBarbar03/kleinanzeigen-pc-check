@@ -12,13 +12,24 @@ pub fn kopfzeile(rec: &AdRecord) -> String {
     }
 }
 
-/// Zeigt die Meldung. `true`, wenn Windows sie angenommen hat.
-#[cfg(windows)]
+/// Früherer, höherer Preis, wenn der Verkäufer zuletzt gesenkt hat
+pub fn preis_vorher(a: &AdRecord) -> Option<f64> {
+    let (_, alt) = a.price_history.last()?;
+    let alt = crate::kleinanzeigen::parse_price(alt).0?;
+    (alt > a.price?).then_some(alt)
+}
+
+/// Zeigt die Meldung zu einem Deal. `true`, wenn Windows sie angenommen hat.
 pub fn windows(rec: &AdRecord) -> bool {
-    let text = format!("{}\n{}", rec.title, rec.location);
-    match notify_rust::Notification::new().appname("PC-Check").summary(&kopfzeile(rec)).body(&text).show() {
+    windows_text(&kopfzeile(rec), &format!("{}\n{}", rec.title, rec.location), &rec.url)
+}
+
+/// Zeigt eine Meldung, ein Klick öffnet `url`. `true`, wenn Windows sie angenommen hat.
+#[cfg(windows)]
+pub fn windows_text(kopf: &str, text: &str, url: &str) -> bool {
+    match notify_rust::Notification::new().appname("PC-Check").summary(kopf).body(text).show() {
         Ok(handle) => {
-            let url = rec.url.clone();
+            let url = url.to_string();
             // Wartet auf Klick, Schließen oder Ablauf der Meldung, dann endet der Faden
             std::thread::spawn(move || {
                 let _ = handle.wait_for_response(move |r: &notify_rust::NotificationResponse| {
@@ -34,13 +45,23 @@ pub fn windows(rec: &AdRecord) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn windows(_rec: &AdRecord) -> bool {
+pub fn windows_text(_kopf: &str, _text: &str, _url: &str) -> bool {
     false
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preis_gesenkt_erkennen() {
+        let mut r = AdRecord { price: Some(450.0), price_history: vec![(1, "500 € VB".into())], ..Default::default() };
+        assert_eq!(preis_vorher(&r), Some(500.0));
+        r.price = Some(550.0);
+        assert_eq!(preis_vorher(&r), None, "teurer ist keine Senkung");
+        r.price_history.clear();
+        assert_eq!(preis_vorher(&r), None);
+    }
 
     #[test]
     fn kopfzeile_mit_differenz() {

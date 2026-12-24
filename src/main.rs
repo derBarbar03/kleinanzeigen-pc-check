@@ -69,12 +69,7 @@ impl Filter {
     }
 }
 
-/// Früherer, höherer Preis, wenn der Verkäufer zuletzt gesenkt hat
-fn preis_vorher(a: &AdRecord) -> Option<f64> {
-    let (_, alt) = a.price_history.last()?;
-    let alt = pc_check::kleinanzeigen::parse_price(alt).0?;
-    (alt > a.price?).then_some(alt)
-}
+use pc_check::melden::preis_vorher;
 
 #[derive(PartialEq, Clone, Copy)]
 enum Sort {
@@ -325,7 +320,7 @@ impl App {
             }
         }
         ui.add_space(18.0);
-        let online: Vec<&AdRecord> = self.ads.iter().filter(|a| a.gone_since.is_none()).collect();
+        let online: Vec<&AdRecord> = self.ads.iter().filter(|a| a.gone_since.is_none() && !a.hidden).collect();
         let deals = online.iter().filter(|a| a.valuation.is_deal).count();
         let possible = online.iter().filter(|a| a.valuation.possible_deal).count();
         let count = |ui: &mut egui::Ui, n: usize, text: &str, color: Color32| {

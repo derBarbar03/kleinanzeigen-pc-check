@@ -28,7 +28,7 @@ Ausgeblendete erscheinen nur noch unter „Ausgeblendet“.
 
 **Preis gesenkt**: Ändert der Verkäufer den Preis, merkt sich die App den alten. Die Liste zeigt „vorher 500 €“, die Detailansicht
 den Verlauf, der Filter „Preis gesenkt“ alle Anzeigen, die billiger geworden sind. Wird eine Anzeige dadurch zum Deal, meldet die
-App sie.
+App sie. Wird eine gemerkte Anzeige billiger, kommt eine eigene Meldung „Preis gesenkt“.
 
 **Meldungen**: Deals kommen als Windows-Benachrichtigung, ein Klick öffnet die Anzeige. Dazu auf Wunsch über Telegram.
 

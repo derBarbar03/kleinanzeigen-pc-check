@@ -349,6 +349,13 @@ impl State {
         for id in changed {
             if let Some(mut rec) = self.store.ads.iter().find(|a| a.id == id).cloned() {
                 self.evaluate_record(&mut rec, false, false);
+                // Gemerkte Anzeige billiger geworden: melden, das ist der Moment zum Zuschlagen
+                if rec.starred && !rec.hidden {
+                    if let Some(alt) = crate::melden::preis_vorher(&rec) {
+                        self.log(format!("Preis gesenkt: {} · {alt:.0} € -> {}", rec.title, rec.price_text));
+                        self.preis_gesenkt_melden(&rec, alt);
+                    }
+                }
                 self.store.upsert(rec.clone());
                 self.emit(Event::Ad(Box::new(rec)));
             }
@@ -556,6 +563,22 @@ impl State {
     fn notify(&self, rec: &AdRecord) -> bool {
         let windows = self.settings.windows_notify && crate::melden::windows(rec);
         windows | self.telegram(rec)
+    }
+
+    /// Preissenkung einer gemerkten Anzeige über Windows und Telegram melden
+    fn preis_gesenkt_melden(&self, rec: &AdRecord, alt: f64) {
+        let kopf = format!("Preis gesenkt · {alt:.0} € -> {}", rec.price_text);
+        if self.settings.windows_notify {
+            crate::melden::windows_text(&kopf, &format!("{}\n{}", rec.title, rec.location), &rec.url);
+        }
+        let s = &self.settings;
+        if s.telegram_enabled && !s.telegram_token.is_empty() && !s.telegram_chat.is_empty() {
+            let text = format!("{kopf}\n{}\n{}", rec.title, rec.url);
+            let url = format!("https://api.telegram.org/bot{}/sendMessage", s.telegram_token);
+            if let Err(e) = ureq::post(&url).send_form(&[("chat_id", s.telegram_chat.as_str()), ("text", text.as_str())]) {
+                self.log(format!("Telegram: {e}"));
+            }
+        }
     }
 
     fn telegram(&self, rec: &AdRecord) -> bool {
