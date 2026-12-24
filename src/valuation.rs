@@ -42,6 +42,8 @@ pub struct PartValue {
     pub ka_url: Option<String>,
     #[serde(default)]
     pub ebay_url: Option<String>,
+    #[serde(default)]
+    pub gh_url: Option<String>,
     /// Preis älter als die Merkdauer (wird im Hintergrund aufgefrischt)
     #[serde(default)]
     pub stale: bool,
@@ -115,6 +117,14 @@ fn describe(entry: &market::Entry) -> String {
     if entry.ebay_used {
         lines.push(line("eBay", &entry.ebay, &entry.ebay_error, "Verkäufe"));
     }
+    if entry.gh_used {
+        lines.push(match (&entry.gh, &entry.gh_error) {
+            (Some(s), _) => format!("Geizhals neu ab {:.0} € · {} {}", s.low, s.n, if s.n == 1 { "Produkt" } else { "Produkte" }),
+            (None, Some(e)) if e.contains("gesperrt") => "Geizhals gesperrt".into(),
+            (None, Some(_)) => "Geizhals nicht erreichbar".into(),
+            (None, None) => "Geizhals keine Treffer".into(),
+        });
+    }
     if entry.stale {
         let days = ((chrono::Utc::now().timestamp() - entry.fetched) as f64 / 86400.0).round().max(1.0);
         lines.push(format!("Stand vor {days:.0} Tagen"));
@@ -160,6 +170,7 @@ fn priced(market: &MarketService, item: Item, allow_fetch: bool) -> (PartValue, 
         query: None,
         ka_url: None,
         ebay_url: None,
+        gh_url: None,
         stale: false,
     };
     let Some(q) = item.query else {
@@ -172,6 +183,9 @@ fn priced(market: &MarketService, item: Item, allow_fetch: bool) -> (PartValue, 
     }
     if settings.use_ebay {
         pv.ebay_url = Some(ebay::sold_url(&q.text));
+    }
+    if settings.use_geizhals {
+        pv.gh_url = Some(crate::geizhals::search_url(&q.text));
     }
     pv.query = Some(q.text.clone());
     // Der Hinweis der Suchanfrage ist genauer ("Geschätzt über i5-8500"), außer beim Speichertyp
@@ -186,7 +200,7 @@ fn priced(market: &MarketService, item: Item, allow_fetch: bool) -> (PartValue, 
         Lookup::Found(entry) => {
             pv.detail = describe(&entry);
             pv.stale = entry.stale;
-            match market::choose(&entry, settings.basis) {
+            match market::value(&entry, &settings) {
                 Some((v, src)) => {
                     pv.value = Some(v);
                     pv.source = src;
@@ -227,6 +241,7 @@ pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, travel_cos
                 query: None,
                 ka_url: None,
                 ebay_url: None,
+                gh_url: None,
                 stale: false,
             });
             continue;
@@ -337,6 +352,25 @@ mod tests {
             m.insert_cached(k, entry(*v));
         }
         m
+    }
+
+    #[test]
+    fn new_price_caps_used_value() {
+        let m = market(&[]);
+        let mut e = entry(300.0);
+        e.gh_used = true;
+        e.gh = Some(Stats { median: 260.0, n: 3, low: 249.0, high: 280.0, examples: vec![] });
+        m.insert_cached("nvidia:rtx-4060", e);
+        let x = extract("PC", "RTX 4060");
+        let v = evaluate(&x, Some(100.0), false, None, &m, &DealSettings::default(), false);
+        let gpu = v.parts.iter().find(|p| p.category == Category::Gpu).unwrap();
+        assert_eq!((gpu.value, gpu.source.as_str()), (Some(249.0), "Neupreis"));
+        assert!(gpu.detail.contains("Geizhals neu ab 249 €"));
+        assert!(gpu.gh_url.as_deref().unwrap().starts_with("https://geizhals.de/?fs=rtx+4060"));
+        // Ohne Obergrenze bleibt der Gebrauchtwert
+        m.settings.lock().unwrap().new_price_cap = false;
+        let v = evaluate(&x, Some(100.0), false, None, &m, &DealSettings::default(), false);
+        assert_eq!(v.parts.iter().find(|p| p.category == Category::Gpu).unwrap().value, Some(300.0));
     }
 
     #[test]

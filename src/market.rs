@@ -6,7 +6,7 @@
 use crate::extract::{board, cpu, extract};
 use crate::model::{Category, Extraction, Part, RamKind, StorageKind};
 use crate::net::{FetchError, Fetcher};
-use crate::{ebay, kleinanzeigen};
+use crate::{ebay, geizhals, kleinanzeigen};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -67,6 +67,15 @@ pub struct Entry {
     pub ka_used: bool,
     #[serde(default)]
     pub ebay_used: bool,
+    /// Geizhals: niedrigster Neupreis je passendem Produkt
+    #[serde(default)]
+    pub gh: Option<Stats>,
+    #[serde(default)]
+    pub gh_seen: usize,
+    #[serde(default)]
+    pub gh_error: Option<String>,
+    #[serde(default)]
+    pub gh_used: bool,
     /// Version der Treffer-Regeln, mit der der Wert ermittelt wurde
     #[serde(default)]
     pub rules: u32,
@@ -89,9 +98,14 @@ pub enum PriceBasis {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MarketSettings {
     pub use_kleinanzeigen: bool,
     pub use_ebay: bool,
+    /// Neupreise von Geizhals abfragen
+    pub use_geizhals: bool,
+    /// Gebrauchtwert höchstens so hoch wie der günstigste Neupreis
+    pub new_price_cap: bool,
     pub basis: PriceBasis,
     pub min_samples: usize,
     pub cache_days: f64,
@@ -100,7 +114,16 @@ pub struct MarketSettings {
 
 impl Default for MarketSettings {
     fn default() -> Self {
-        MarketSettings { use_kleinanzeigen: true, use_ebay: true, basis: PriceBasis::EbayFirst, min_samples: 4, cache_days: 3.0, max_lookups_per_cycle: 120 }
+        MarketSettings {
+            use_kleinanzeigen: true,
+            use_ebay: true,
+            use_geizhals: true,
+            new_price_cap: true,
+            basis: PriceBasis::EbayFirst,
+            min_samples: 4,
+            cache_days: 3.0,
+            max_lookups_per_cycle: 120,
+        }
     }
 }
 
@@ -470,10 +493,10 @@ pub fn robust_stats(mut prices: Vec<(String, f64)>) -> Option<Stats> {
 // ------------------------------------------------------------------ Dienst mit Cache
 
 /// Bei Änderungen an Suchanfragen/Titelprüfung erhöhen: ältere Werte werden dann im Hintergrund neu ermittelt.
-pub const MATCH_RULES: u32 = 2;
+pub const MATCH_RULES: u32 = 3;
 
 pub enum Lookup {
-    Found(Entry),
+    Found(Box<Entry>),
     /// noch nicht abgefragt (Abfrage-Budget dieser Runde erschöpft oder offline)
     Pending,
 }
@@ -491,6 +514,7 @@ pub struct MarketService {
     /// gesetzt, wenn eine Quelle uns blockiert – dann pausiert die Quelle bis zum nächsten Start
     pub ka_blocked: Mutex<bool>,
     pub ebay_blocked: Mutex<bool>,
+    pub gh_blocked: Mutex<bool>,
 }
 
 fn now() -> i64 {
@@ -518,6 +542,7 @@ impl MarketService {
             priority: std::sync::atomic::AtomicBool::new(false),
             ka_blocked: Mutex::new(false),
             ebay_blocked: Mutex::new(false),
+            gh_blocked: Mutex::new(false),
         }
     }
 
@@ -586,7 +611,7 @@ impl MarketService {
         let c = self.cache.lock().unwrap();
         let mut e = c.get(&q.key)?.clone();
         // Leere Ergebnisse und Einträge mit Abruffehlern (z.B. eBay-Sperre) nur einen Tag merken
-        let short = (e.ka.is_none() && e.ebay.is_none()) || e.ka_error.is_some() || e.ebay_error.is_some();
+        let short = (e.ka.is_none() && e.ebay.is_none()) || e.ka_error.is_some() || e.ebay_error.is_some() || e.gh_error.is_some();
         let ttl = if short { s.cache_days.min(1.0) } else { s.cache_days };
         e.stale = (now() - e.fetched) as f64 > ttl * 86400.0 || e.rules < MATCH_RULES;
         Some(e)
@@ -598,20 +623,21 @@ impl MarketService {
         let cached = self.cached(q);
         if let Some(e) = &cached {
             if !e.stale {
-                return Lookup::Found(e.clone());
+                return Lookup::Found(Box::new(e.clone()));
             }
         }
         let s = self.settings.lock().unwrap().clone();
         let priority = self.priority.load(Ordering::SeqCst);
         if !allow_fetch || (!priority && self.used.fetch_add(1, Ordering::SeqCst) >= s.max_lookups_per_cycle) {
             return match cached {
-                Some(e) => Lookup::Found(e),
+                Some(e) => Lookup::Found(Box::new(e)),
                 None => Lookup::Pending,
             };
         }
         let mut entry = Entry { fetched: now(), ..Default::default() };
         entry.ka_used = s.use_kleinanzeigen;
         entry.ebay_used = s.use_ebay;
+        entry.gh_used = s.use_geizhals;
         entry.rules = MATCH_RULES;
         if s.use_kleinanzeigen && *self.ka_blocked.lock().unwrap() {
             entry.ka_error = Some("gesperrt".into());
@@ -673,17 +699,48 @@ impl MarketService {
                 }
             }
         }
+        if s.use_geizhals {
+            if *self.gh_blocked.lock().unwrap() {
+                entry.gh_error = Some("gesperrt".into());
+            } else {
+                match self.fetcher.get(&geizhals::search_url(&q.text)) {
+                    Ok(html) => {
+                        let items = geizhals::parse_results(&html);
+                        entry.gh_seen = items.len();
+                        let prices: Vec<(String, f64)> = items.into_iter().filter(|(t, p)| *p >= 5.0 && title_matches(&q.matcher, t)).collect();
+                        // Neupreise schwanken wenig: schon ein passendes Produkt reicht
+                        entry.gh = robust_stats(prices);
+                    }
+                    Err(e) => {
+                        if matches!(e, FetchError::Blocked(_)) {
+                            *self.gh_blocked.lock().unwrap() = true;
+                        }
+                        entry.gh_error = Some(e.to_string());
+                    }
+                }
+            }
+        }
         // Netzwerkfehler nicht als "keine Daten" speichern; dann lieber den alten Wert behalten
-        let failed = (entry.ka_error.is_some() || !s.use_kleinanzeigen) && (entry.ebay_error.is_some() || !s.use_ebay);
+        let failed = (entry.ka_error.is_some() || !s.use_kleinanzeigen) && (entry.ebay_error.is_some() || !s.use_ebay) && (entry.gh_error.is_some() || !s.use_geizhals);
         if failed {
             if let Some(old) = cached {
-                return Lookup::Found(old);
+                return Lookup::Found(Box::new(old));
             }
         } else {
             self.cache.lock().unwrap().insert(q.key.clone(), entry.clone());
             self.dirty.store(true, Ordering::SeqCst);
         }
-        Lookup::Found(entry)
+        Lookup::Found(Box::new(entry))
+    }
+}
+
+/// Gebrauchtwert gemäß Preisbasis, auf Wunsch begrenzt auf den günstigsten Neupreis von Geizhals.
+/// Ohne Gebrauchtpreise gibt es keinen Wert: Ein Neupreis allein sagt nichts über den Gebrauchtwert.
+pub fn value(entry: &Entry, settings: &MarketSettings) -> Option<(f64, String)> {
+    let (v, src) = choose(entry, settings.basis)?;
+    match entry.gh.as_ref() {
+        Some(gh) if settings.new_price_cap && gh.low < v => Some((gh.low.round(), "Neupreis".into())),
+        _ => Some((v, src)),
     }
 }
 

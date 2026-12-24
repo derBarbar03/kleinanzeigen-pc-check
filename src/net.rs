@@ -74,11 +74,14 @@ impl Fetcher {
                 Ok(r) => {
                     let body = r.into_string().map_err(|e| FetchError::Other(e.to_string()))?;
                     let head = body.get(..6000.min(body.len())).unwrap_or("").to_lowercase();
-                    if (head.contains("captcha") || head.contains("access denied") || head.contains("pardon our interruption"))
+                    // Browser-Prüfungen (Captcha, Cloudflare bei Geizhals) erkennen, nicht umgehen
+                    let challenge = ["captcha", "access denied", "pardon our interruption", "enable javascript and cookies", "sichere verbindung wird überprüft", "just a moment"];
+                    if challenge.iter().any(|c| head.contains(c))
                         && !body.contains("data-adid")
                         && !body.contains("s-item")
                         && !body.contains("s-card")
                         && !body.contains("viewad")
+                        && !body.contains("listview__")
                     {
                         return Err(FetchError::Blocked("Captcha".into()));
                     }

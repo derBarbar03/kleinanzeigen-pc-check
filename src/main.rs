@@ -623,7 +623,12 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
         ui.horizontal(|ui| {
             ui.checkbox(&mut s.market.use_kleinanzeigen, "Kleinanzeigen");
             ui.checkbox(&mut s.market.use_ebay, "eBay verkauft");
+            ui.checkbox(&mut s.market.use_geizhals, "Geizhals neu");
         });
+        ui.end_row();
+        ui.label("Neupreis als Obergrenze");
+        ui.add_enabled(s.market.use_geizhals, egui::Checkbox::without_text(&mut s.market.new_price_cap))
+            .on_hover_text("Gebrauchtwert höchstens so hoch wie der günstigste Neupreis bei Geizhals");
         ui.end_row();
         ui.label("Preisbasis");
         egui::ComboBox::from_id_salt("basis").selected_text(basis_name(s.market.basis)).show_ui(ui, |ui| {
@@ -866,7 +871,7 @@ fn part_view(ui: &mut egui::Ui, p: &PartValue) {
     for line in p.detail.lines() {
         small(ui, line, None);
     }
-    if p.ka_url.is_some() || p.ebay_url.is_some() {
+    if p.ka_url.is_some() || p.ebay_url.is_some() || p.gh_url.is_some() {
         ui.horizontal_wrapped(|ui| {
             if let Some(q) = &p.query {
                 ui.label(RichText::new(format!("Suche „{q}“")).small().weak());
@@ -876,6 +881,9 @@ fn part_view(ui: &mut egui::Ui, p: &PartValue) {
             }
             if let Some(u) = &p.ebay_url {
                 ui.hyperlink_to(RichText::new("eBay ->").small(), u).on_hover_text(u);
+            }
+            if let Some(u) = &p.gh_url {
+                ui.hyperlink_to(RichText::new("Geizhals ->").small(), u).on_hover_text(u);
             }
         });
     }

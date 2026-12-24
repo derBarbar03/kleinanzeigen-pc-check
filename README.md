@@ -2,8 +2,8 @@
 
 Windows-Programm (Rust, eigene Oberfläche), das neue Anzeigen in der Kategorie **PCs** im Umkreis von **35 km um Herrenberg**
 überwacht. Es liest die verbauten Komponenten aus der Beschreibung, ermittelt für jedes Teil den aktuellen Marktwert und vergleicht die
-Summe mit dem Verkaufspreis. Die Teilepreise stammen **nur aus Kleinanzeigen und eBay**. Gibt es zu wenige Vergleichspreise, zeigt die App
-**„Keine Daten“** an. Die App braucht keine KI: Die Erkennung läuft komplett über eigene Algorithmen.
+Summe mit dem Verkaufspreis. Die Gebrauchtwerte stammen **nur aus Kleinanzeigen und eBay**, Geizhals liefert den Neupreis als
+Obergrenze. Gibt es zu wenige Vergleichspreise, zeigt die App **„Keine Daten“** an. Die App braucht keine KI: Die Erkennung läuft komplett über eigene Algorithmen.
 
 ## Start
 
@@ -35,6 +35,10 @@ Für jedes erkannte Teil baut die App eine Suche (z.B. „rtx 3060“, „16gb d
 
 - **Kleinanzeigen**: aktuelle Angebote bundesweit in *PC-Zubehör & Software*
 - **eBay**: verkaufte, gebrauchte Artikel, also tatsächlich gezahlte Preise
+- **Geizhals**: günstigster Neupreis je passendem Produkt bei Händlern in Deutschland. Ein gebrauchtes Teil ist höchstens so viel
+  wert wie das günstigste neue: Liegt der Gebrauchtwert darüber, gilt der Neupreis, und die Quelle heißt „Neupreis“. Ohne
+  Gebrauchtpreise bleibt es bei „Keine Daten“, ein Neupreis allein sagt nichts über den Gebrauchtwert. Beides lässt sich in den
+  Einstellungen abschalten.
 
 Gibt es auf der ersten Ergebnisseite weniger als 8 passende Angebote, liest die App die zweite Seite dazu. Formatierte Kapazitäten
 werden auf die Nenngröße gerundet, z.B. 932 GB auf 1 TB.
@@ -123,7 +127,10 @@ Anzeigen, den RAM in 62 und den Speicher in 57. Die übrigen Anzeigen enthalten 
 
 - **eBay** sperrt automatisierte Abrufe teilweise mit HTTP 403. Dann pausiert die App eBay bis zum nächsten Start und arbeitet nur
   mit Kleinanzeigen. Die Detailansicht zeigt das als „eBay gesperrt“.
-- Die AGB von Kleinanzeigen und eBay untersagen automatisierte Abrufe. Die App ist nur für den privaten Gebrauch gedacht. Sie wartet
+- **Geizhals** schützt sich mit einer Browser-Prüfung, die Programme ohne Browser abweist. Die App umgeht sie nicht: Kommt die
+  Prüfung, pausiert Geizhals bis zum nächsten Start, und die Detailansicht zeigt „Geizhals gesperrt“. Der Link „Geizhals ->“ öffnet
+  die Suche dann im Browser. Ob Geizhals Abrufe von einem privaten Anschluss durchlässt, ist nicht getestet.
+- Die AGB von Kleinanzeigen, eBay und Geizhals untersagen automatisierte Abrufe. Die App ist nur für den privaten Gebrauch gedacht. Sie wartet
   3–7 Sekunden zwischen Seitenabrufen, macht höchstens 120 Preisabfragen pro Runde und merkt sich Preise 3 Tage. Bei Sperren verlängert
   sie die Wartezeit. Eine IP-Sperre ist trotzdem möglich. Der erste Komplett-Durchlauf liest alle Anzeigen im Umkreis und dauert
   entsprechend länger, je nach Anzahl eine bis mehrere Stunden im Hintergrund.
@@ -182,7 +189,7 @@ echo "CPU: Ryzen 5 5600X, RTX 3070, 16GB DDR4, 1TB NVMe" | cargo run --bin pcche
 | `src/text.rs` | Normalisierung, Segmente, Feld-Labels, Kontextregeln |
 | `src/extract/` | Erkenner je Kategorie und Zusammenführung |
 | `src/market.rs` | Suchanfragen, Titelprüfung, Median, Cache |
-| `src/kleinanzeigen.rs`, `src/ebay.rs` | Seiten lesen |
+| `src/kleinanzeigen.rs`, `src/ebay.rs`, `src/geizhals.rs` | Seiten lesen |
 | `src/valuation.rs` | Teilewert, Schätzung fehlender Teile, Deal |
 | `src/monitor.rs` | Hintergrund-Überwachung, Komplett-Durchlauf, Warteschlange, Link-Prüfung, Telegram |
 | `src/travel.rs` | Fahrtdauer, Strecke, Kosten über OSRM oder Schätzung |
