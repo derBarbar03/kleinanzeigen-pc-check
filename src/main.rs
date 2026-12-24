@@ -36,11 +36,24 @@ enum Filter {
     PossibleDeals,
     Priced,
     Complete,
+    Starred,
+    PriceDrop,
     Gone,
+    Hidden,
 }
 
 impl Filter {
-    const ALL: [Filter; 6] = [Filter::All, Filter::Deals, Filter::PossibleDeals, Filter::Priced, Filter::Complete, Filter::Gone];
+    const ALL: [Filter; 9] = [
+        Filter::All,
+        Filter::Deals,
+        Filter::PossibleDeals,
+        Filter::Priced,
+        Filter::Complete,
+        Filter::Starred,
+        Filter::PriceDrop,
+        Filter::Gone,
+        Filter::Hidden,
+    ];
     fn name(self) -> &'static str {
         match self {
             Filter::All => "Alle",
@@ -48,9 +61,19 @@ impl Filter {
             Filter::PossibleDeals => "Mögliche Deals",
             Filter::Priced => "Mit Teilewert",
             Filter::Complete => "Komplett-PCs",
+            Filter::Starred => "Gemerkt",
+            Filter::PriceDrop => "Preis gesenkt",
             Filter::Gone => "Offline",
+            Filter::Hidden => "Ausgeblendet",
         }
     }
+}
+
+/// Früherer, höherer Preis, wenn der Verkäufer zuletzt gesenkt hat
+fn preis_vorher(a: &AdRecord) -> Option<f64> {
+    let (_, alt) = a.price_history.last()?;
+    let alt = pc_check::kleinanzeigen::parse_price(alt).0?;
+    (alt > a.price?).then_some(alt)
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -113,6 +136,8 @@ struct App {
     a_result: Option<Valuation>,
     a_rx: Option<Receiver<(Extraction, Valuation)>>,
     a_busy: bool,
+    /// Notiz der gewählten Anzeige während der Eingabe: Anzeigen-ID und Text
+    notiz: (String, String),
 }
 
 impl App {
@@ -158,6 +183,7 @@ impl App {
             a_result: None,
             a_rx: None,
             a_busy: false,
+            notiz: (String::new(), String::new()),
         }
     }
 
@@ -213,9 +239,16 @@ impl App {
         let mut v: Vec<&AdRecord> = self
             .ads
             .iter()
-            .filter(|a| (self.filter == Filter::Gone) == a.gone_since.is_some())
+            // Ausgeblendete nur unter "Ausgeblendet", Gemerkte auch offline
+            .filter(|a| (self.filter == Filter::Hidden) == a.hidden)
             .filter(|a| match self.filter {
-                Filter::All | Filter::Gone => true,
+                Filter::Starred | Filter::Hidden => true,
+                f => (f == Filter::Gone) == a.gone_since.is_some(),
+            })
+            .filter(|a| match self.filter {
+                Filter::All | Filter::Gone | Filter::Hidden => true,
+                Filter::Starred => a.starred,
+                Filter::PriceDrop => preis_vorher(a).is_some(),
                 Filter::Deals => a.valuation.is_deal,
                 Filter::PossibleDeals => a.valuation.is_deal || a.valuation.possible_deal,
                 Filter::Priced => a.price.is_some() && a.valuation.possible > 0.0,
@@ -305,6 +338,10 @@ impl App {
         count(ui, online.len(), "online", theme::TEXT);
         count(ui, deals, "Deals", GREEN);
         count(ui, possible, "Mögliche Deals", BLUE);
+        let gemerkt = self.ads.iter().filter(|a| a.starred && !a.hidden).count();
+        if gemerkt > 0 {
+            count(ui, gemerkt, "gemerkt", theme::PRESENT);
+        }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(12.0);
             ui.horizontal_wrapped(|ui| {
@@ -377,7 +414,8 @@ impl App {
                     row.col(|ui| {
                         fade_slot = Some((ui.painter().with_clip_rect(clip), ui.painter().add(egui::Shape::Noop)));
                         ui.vertical(|ui| {
-                            let t = RichText::new(&a.title).strong();
+                            let titel = if a.starred { format!("★ {}", a.title) } else { a.title.clone() };
+                            let t = RichText::new(titel).strong();
                             ui.label(if a.gone_since.is_some() {
                                 t.color(theme::TEXT_MUTED)
                             } else if v.is_deal {
@@ -387,7 +425,11 @@ impl App {
                             } else {
                                 t
                             });
-                            ui.label(RichText::new(format!("{} · {}", a.location, a.posted)).small().weak());
+                            let mut zeile = format!("{} · {}", a.location, a.posted);
+                            if let Some(alt) = preis_vorher(a) {
+                                zeile.push_str(&format!(" · vorher {alt:.0} €"));
+                            }
+                            ui.label(RichText::new(zeile).small().weak());
                         });
                     });
                     row.col(|ui| {
@@ -450,7 +492,30 @@ impl App {
                     self.send(Cmd::RefreshAd { id: a.id.clone(), force: true });
                     self.status = "Preise werden abgefragt".into();
                 }
+                let merken = if a.starred { "★ Gemerkt" } else { "Merken" };
+                if ui.add(egui::Button::new(merken).selected(a.starred)).clicked() {
+                    self.send(Cmd::Mark { id: a.id.clone(), starred: Some(!a.starred), hidden: None, note: None });
+                }
+                let ausblenden = if a.hidden { "Einblenden" } else { "Ausblenden" };
+                if ui.button(ausblenden).on_hover_text("Ausgeblendete stehen nur unter dem Filter Ausgeblendet").clicked() {
+                    self.send(Cmd::Mark { id: a.id.clone(), starred: None, hidden: Some(!a.hidden), note: None });
+                }
             });
+            if !a.price_history.is_empty() {
+                let mut verlauf: Vec<String> = a.price_history.iter().map(|(_, p)| p.clone()).collect();
+                verlauf.push(a.price_text.clone());
+                let seit = a.price_history.last().map(|(t, _)| fmt_datum(*t)).unwrap_or_default();
+                let farbe = if preis_vorher(&a).is_some() { GREEN } else { theme::TEXT_MUTED };
+                ui.label(RichText::new(format!("Preis · {} · zuletzt geändert {seit}", verlauf.join(" -> "))).color(farbe));
+            }
+            // Eigene Notiz, gespeichert mit der Anzeige
+            if self.notiz.0 != a.id {
+                self.notiz = (a.id.clone(), a.note.clone());
+            }
+            let r = ui.add(egui::TextEdit::multiline(&mut self.notiz.1).hint_text("Notiz, etwa Termin oder Gegenangebot").desired_rows(2).desired_width(f32::INFINITY));
+            if r.lost_focus() && self.notiz.1 != a.note {
+                self.send(Cmd::Mark { id: a.id.clone(), starred: None, hidden: None, note: Some(self.notiz.1.clone()) });
+            }
             if a.gone_since.is_some() {
                 ui.label(RichText::new("Offline").color(RED));
             }
@@ -705,9 +770,12 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
         });
         ui.end_row();
 
-        head(ui, "Telegram");
-        ui.label("Deals melden");
-        ui.checkbox(&mut s.telegram_enabled, "");
+        head(ui, "Meldungen");
+        ui.label("Windows");
+        ui.checkbox(&mut s.windows_notify, "Deals als Benachrichtigung · Klick öffnet die Anzeige");
+        ui.end_row();
+        ui.label("Telegram");
+        ui.checkbox(&mut s.telegram_enabled, "Deals an einen Telegram-Bot schicken");
         ui.end_row();
         ui.label("Bot-Token");
         ui.add(egui::TextEdit::singleline(&mut s.telegram_token).password(true));
@@ -769,6 +837,11 @@ fn fmt_ts(ts: i64) -> String {
 }
 
 /// "2026-12-22 21:46" -> "22.12.2026 21:46"
+/// Unix-Zeit als "24.12. 14:30"
+fn fmt_datum(t: i64) -> String {
+    chrono::DateTime::from_timestamp(t, 0).map(|d| d.with_timezone(&chrono::Local).format("%d.%m. %H:%M").to_string()).unwrap_or_default()
+}
+
 fn fmt_seen(s: &str) -> String {
     chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").map(|d| d.format("%d.%m.%Y %H:%M").to_string()).unwrap_or_else(|_| s.to_string())
 }

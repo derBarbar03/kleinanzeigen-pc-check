@@ -12,6 +12,7 @@ pub mod extract;
 pub mod geizhals;
 pub mod kleinanzeigen;
 pub mod market;
+pub mod melden;
 pub mod model;
 pub mod monitor;
 pub mod net;

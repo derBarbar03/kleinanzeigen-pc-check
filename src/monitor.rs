@@ -31,6 +31,8 @@ pub enum Cmd {
     AnalyzeUrl(String),
     /// Preise einer Anzeige sofort abfragen (force = auch vorhandene Werte neu holen)
     RefreshAd { id: String, force: bool },
+    /// Merken, ausblenden oder Notiz ändern. `None` lässt den Wert, wie er ist.
+    Mark { id: String, starred: Option<bool>, hidden: Option<bool>, note: Option<String> },
     Settings(Box<Settings>),
     ClearCache,
     Shutdown,
@@ -124,6 +126,7 @@ impl State {
             match cmd {
                 Cmd::AnalyzeUrl(u) => self.analyze_url(&u),
                 Cmd::RefreshAd { id, force } => self.refresh_ad(&id, force),
+                Cmd::Mark { id, starred, hidden, note } => self.mark(&id, starred, hidden, note),
                 Cmd::Stop => {
                     self.running = false;
                     self.abort.store(true, Ordering::SeqCst);
@@ -255,9 +258,14 @@ impl State {
                 if let Some(a) = self.store.get_mut(&it.id) {
                     a.last_seen = now;
                     a.gone_since = None;
-                    // Preisänderung aus der Liste übernehmen (ohne die Anzeige neu zu lesen)
+                    // Preisänderung aus der Liste übernehmen (ohne die Anzeige neu zu lesen), alten Preis merken
                     if !it.price_text.is_empty() && a.price_text != it.price_text {
-                        a.price_text = it.price_text.clone();
+                        let alt = std::mem::replace(&mut a.price_text, it.price_text.clone());
+                        if !alt.is_empty() {
+                            a.price_history.push((now, alt));
+                            let zu_viel = a.price_history.len().saturating_sub(10);
+                            a.price_history.drain(..zu_viel);
+                        }
                         changed.push(it.id.clone());
                     }
                 } else if !self.store.queue.iter().any(|q| q.id == it.id) {
@@ -527,7 +535,30 @@ impl State {
         }
     }
 
+    /// Merken, Ausblenden und Notiz des Nutzers: sofort speichern und an die Oberfläche melden.
+    fn mark(&mut self, id: &str, starred: Option<bool>, hidden: Option<bool>, note: Option<String>) {
+        let Some(a) = self.store.get_mut(id) else { return };
+        if let Some(s) = starred {
+            a.starred = s;
+        }
+        if let Some(h) = hidden {
+            a.hidden = h;
+        }
+        if let Some(n) = note {
+            a.note = n;
+        }
+        let rec = a.clone();
+        self.store.save();
+        self.emit(Event::Ad(Box::new(rec)));
+    }
+
+    /// Meldet einen Deal als Windows-Benachrichtigung und über Telegram. `true`, wenn mindestens ein Weg geklappt hat.
     fn notify(&self, rec: &AdRecord) -> bool {
+        let windows = self.settings.windows_notify && crate::melden::windows(rec);
+        windows | self.telegram(rec)
+    }
+
+    fn telegram(&self, rec: &AdRecord) -> bool {
         let s = &self.settings;
         if !s.telegram_enabled || s.telegram_token.is_empty() || s.telegram_chat.is_empty() {
             return false;
@@ -701,6 +732,7 @@ pub fn spawn(settings: Settings, dir: PathBuf, market: Arc<MarketService>, fetch
                     st.reevaluate_offline();
                     st.log("Einstellungen gespeichert");
                 }
+                Some(Cmd::Mark { id, starred, hidden, note }) => st.mark(&id, starred, hidden, note),
                 Some(Cmd::ClearCache) => {
                     st.market.clear_cache();
                     st.log("Preis-Cache geleert");

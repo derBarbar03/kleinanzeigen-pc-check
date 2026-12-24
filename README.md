@@ -22,6 +22,16 @@ Rohdaten der Anzeigen; Erkennung und Bewertung werden beim Laden neu berechnet).
 da, es muss nichts erneut abgerufen werden. Teilepreise, die älter als die Merkdauer (3 Tage) sind, bleiben in Gebrauch und werden
 im Hintergrund aufgefrischt. Die Einstellungen zeigen, wie viele Anzeigen und Preise gespeichert sind und wie groß die Dateien sind.
 
+**Merken, Ausblenden, Notiz**: In der Detailansicht lässt sich eine Anzeige merken, ausblenden oder mit einer Notiz versehen, etwa
+Termin oder Gegenangebot. Gemerkte Anzeigen tragen ★ und stehen unter dem Filter „Gemerkt“, auch wenn sie offline sind.
+Ausgeblendete erscheinen nur noch unter „Ausgeblendet“.
+
+**Preis gesenkt**: Ändert der Verkäufer den Preis, merkt sich die App den alten. Die Liste zeigt „vorher 500 €“, die Detailansicht
+den Verlauf, der Filter „Preis gesenkt“ alle Anzeigen, die billiger geworden sind. Wird eine Anzeige dadurch zum Deal, meldet die
+App sie.
+
+**Meldungen**: Deals kommen als Windows-Benachrichtigung, ein Klick öffnet die Anzeige. Dazu auf Wunsch über Telegram.
+
 | Reiter | Inhalt |
 |---|---|
 | Anzeigen | Liste mit Preis, Worst Case, möglichem Wert, Differenz und Status. Filter: Deals, mögliche Deals, Komplett-PCs, Offline |

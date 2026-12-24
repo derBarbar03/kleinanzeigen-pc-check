@@ -81,6 +81,8 @@ pub struct Settings {
     pub telegram_enabled: bool,
     pub telegram_token: String,
     pub telegram_chat: String,
+    /// Deals als Windows-Benachrichtigung melden, Klick öffnet die Anzeige
+    pub windows_notify: bool,
     pub autostart: bool,
     /// Eigene Akzentfarbe, sonst Windows-Akzentfarbe
     pub accent: Option<[u8; 3]>,
@@ -106,6 +108,7 @@ impl Default for Settings {
             telegram_enabled: false,
             telegram_token: String::new(),
             telegram_chat: String::new(),
+            windows_notify: true,
             autostart: false,
             accent: None,
         }
@@ -145,6 +148,14 @@ pub struct AdRecord {
     pub lon: Option<f64>,
     pub travel: Option<Travel>,
     pub notified: bool,
+    /// Vom Nutzer gemerkt
+    pub starred: bool,
+    /// Vom Nutzer ausgeblendet: erscheint nur noch unter "Ausgeblendet"
+    pub hidden: bool,
+    /// Eigene Notiz zur Anzeige
+    pub note: String,
+    /// Frühere Preise aus der Suchliste, ältester zuerst: Unix-Zeit der Änderung und alter Preistext
+    pub price_history: Vec<(i64, String)>,
     #[serde(skip_serializing)]
     pub price: Option<f64>,
     #[serde(skip_serializing)]
@@ -262,6 +273,29 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merken_und_preisverlauf_bleiben_gespeichert() {
+        let a = AdRecord {
+            id: "1".into(),
+            starred: true,
+            hidden: true,
+            note: "Samstag anrufen".into(),
+            price_history: vec![(1_700_000_000, "500 € VB".into())],
+            price: Some(450.0),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&a).unwrap();
+        let b: AdRecord = serde_json::from_str(&json).unwrap();
+        assert!(b.starred && b.hidden);
+        assert_eq!(b.note, "Samstag anrufen");
+        assert_eq!(b.price_history, a.price_history);
+        // Berechnete Felder werden nicht gespeichert
+        assert_eq!(b.price, None);
+        // Alte Dateien ohne die neuen Felder lassen sich lesen
+        let alt: AdRecord = serde_json::from_str(r#"{"id":"2","title":"PC"}"#).unwrap();
+        assert!(!alt.starred && alt.note.is_empty() && alt.price_history.is_empty());
+    }
 
     #[test]
     fn compact_roundtrip_and_legacy() {
