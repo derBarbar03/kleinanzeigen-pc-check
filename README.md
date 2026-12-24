@@ -36,8 +36,8 @@ App sie. Wird eine gemerkte Anzeige billiger, kommt eine eigene Meldung „Preis
 
 **Meldungen**: Deals kommen als Windows-Benachrichtigung, ein Klick öffnet die Anzeige. Dazu auf Wunsch über Telegram, „Testnachricht senden“ prüft Bot-Token und Chat-ID, das Ergebnis steht im Protokoll.
 
-**Bestand und Wiederverkauf**: Wer einen PC kauft und die Teile einzeln verkauft, wählt in der Detailansicht „Gekauft · in den
-Bestand“. Kaufpreis, Fahrtkosten und alle erkannten Teile mit ihrem Marktwert landen auf der Seite **Bestand**. Dort hat jedes Teil
+**Bestand und Wiederverkauf**: Wer einen PC kauft und die Teile einzeln verkauft, wählt in der Detailansicht oder per Rechtsklick
+in der Liste „Gekauft · in den Bestand“. Solche Anzeigen tragen in der Liste ein grünes „Bestand“. Kaufpreis, Fahrtkosten und alle erkannten Teile mit ihrem Marktwert landen auf der Seite **Bestand**. Dort hat jedes Teil
 einen Status (im Lager, inseriert, verkauft, behalten), ein Angebot, den Erlös und die Kosten beim Verkauf. Oben stehen investiert,
 erlöst, Gewinn bisher, Wert im Lager, verkaufte und offene Teile und wie viele Tage ein Teil im Schnitt bis zum Verkauf braucht.
 „Inseriert“ schlägt einen glatten Preis aus dem Marktwert vor und zählt die Tage im Inserat, ab 21 Tagen gelb als Hinweis, den

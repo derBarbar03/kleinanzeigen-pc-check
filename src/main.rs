@@ -498,6 +498,8 @@ impl App {
         }
         let mut clicked: Option<String> = None;
         let mut markiert: Option<(String, Option<bool>, Option<bool>)> = None;
+        let mut gekauft: Option<String> = None;
+        let im_bestand: std::collections::HashSet<String> = self.bestand.kaeufe.iter().map(|k| k.anzeige_id.clone()).filter(|i| !i.is_empty()).collect();
         let title_w = (ui.available_width() - 470.0).max(260.0);
         // Text in der Liste nicht markierbar, sonst schluckt die Textauswahl den Klick auf die Zeile
         ui.style_mut().interaction.selectable_labels = false;
@@ -571,6 +573,9 @@ impl App {
                                 if self.ist_neu(a) {
                                     ui.label(RichText::new("Neu").small().color(self.accent));
                                 }
+                                if im_bestand.contains(a.id.as_str()) {
+                                    ui.label(RichText::new("Bestand").small().color(GREEN));
+                                }
                                 if let Some(n) = &notiz {
                                     ui.label(RichText::new(n).small().color(theme::YELLOW)).on_hover_text(&a.note);
                                 }
@@ -627,11 +632,20 @@ impl App {
                             markiert = Some((a.id.clone(), None, Some(!a.hidden)));
                             ui.close();
                         }
+                        if !im_bestand.contains(a.id.as_str()) && ui.button("Gekauft · in den Bestand").clicked() {
+                            gekauft = Some(a.id.clone());
+                            ui.close();
+                        }
                     });
                 });
             });
         if let Some((id, starred, hidden)) = markiert {
             self.send(Cmd::Mark { id, starred, hidden, note: None });
+        }
+        if let Some(a) = gekauft.and_then(|id| self.ads.iter().find(|a| a.id == id).cloned()) {
+            self.bestand.aus_anzeige(&a, chrono::Utc::now().timestamp());
+            self.bestand_speichern();
+            self.status = format!("{} im Bestand", a.title);
         }
         if let Some(id) = clicked {
             // Die Detailansicht wird vor der Liste gezeichnet -> neu zeichnen, damit sie sofort erscheint
