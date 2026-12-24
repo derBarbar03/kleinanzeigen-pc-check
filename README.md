@@ -27,7 +27,8 @@ Termin oder Gegenangebot. Gemerkte Anzeigen tragen ★ und stehen unter dem Filt
 Ausgeblendete erscheinen nur noch unter „Ausgeblendet“. Unter Einstellungen → Deal → **Ausschließen** stehen Wörter wie
 `defekt, bastler, suche`: Anzeigen mit einem davon in Titel oder Beschreibung gelten als ausgeblendet und werden nicht gemeldet,
 gemerkte bleiben sichtbar. Schneller geht es mit Rechtsklick auf eine Zeile der Liste: Öffnen, Link kopieren,
-Merken, Ausblenden.
+Merken, Ausblenden. Mit den Pfeiltasten wechselt die Auswahl zur nächsten oder vorigen Anzeige, Enter
+öffnet sie im Browser.
 
 **Preis gesenkt**: Ändert der Verkäufer den Preis, merkt sich die App den alten. Die Liste zeigt „vorher 500 €“, die Detailansicht
 den Verlauf, der Filter „Preis gesenkt“ alle Anzeigen, die billiger geworden sind. Wird eine Anzeige dadurch zum Deal, meldet die

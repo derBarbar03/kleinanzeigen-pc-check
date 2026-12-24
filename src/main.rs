@@ -3,6 +3,7 @@
 
 use eframe::egui::{self, Color32, RichText};
 use egui_extras::{Column, TableBuilder};
+use std::time::{Duration, Instant};
 use pc_check::extract::extract;
 use pc_check::market::{MarketService, PriceBasis};
 use pc_check::model::Extraction;
@@ -142,6 +143,8 @@ struct App {
     notiz: (String, String),
     /// Start davor, im Format von `first_seen`. Leer beim allerersten Start
     neu_ab: String,
+    /// Gewählte Anzeige und seit wann, für die verzögerte Preisabfrage
+    gewaehlt: Option<(String, Instant)>,
 }
 
 impl App {
@@ -195,6 +198,7 @@ impl App {
             a_busy: false,
             notiz: (String::new(), String::new()),
             neu_ab,
+            gewaehlt: None,
         }
     }
 
@@ -418,6 +422,25 @@ impl App {
         });
         ui.add_space(4.0);
         let rows: Vec<AdRecord> = self.visible().into_iter().cloned().collect();
+        // Pfeiltasten wählen die nächste oder vorige Anzeige, Enter öffnet sie. Nicht, solange ein Textfeld tippt.
+        let mut scroll_zu = None;
+        if !rows.is_empty() && !ui.ctx().egui_wants_keyboard_input() {
+            let (runter, hoch, enter) = ui.input(|i| (i.key_pressed(egui::Key::ArrowDown), i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::Enter)));
+            let pos = self.selected.as_ref().and_then(|s| rows.iter().position(|a| &a.id == s));
+            if runter || hoch {
+                let neu = match pos {
+                    None => 0,
+                    Some(p) if runter => (p + 1).min(rows.len() - 1),
+                    Some(p) => p.saturating_sub(1),
+                };
+                self.selected = Some(rows[neu].id.clone());
+                scroll_zu = Some(neu);
+                ui.ctx().request_repaint();
+            }
+            if let (true, Some(p)) = (enter, pos) {
+                let _ = open::that(&rows[p].url);
+            }
+        }
         let mut clicked: Option<String> = None;
         let mut markiert: Option<(String, Option<bool>, Option<bool>)> = None;
         let title_w = (ui.available_width() - 470.0).max(260.0);
@@ -426,7 +449,7 @@ impl App {
         // Hover wie im Theme als Ausblend-Verlauf statt fester Fläche
         ui.visuals_mut().table.hovered_row_fill = Some(Color32::TRANSPARENT);
         let clip = ui.clip_rect();
-        TableBuilder::new(ui)
+        let tabelle = TableBuilder::new(ui)
             .striped(true)
             .resizable(true)
             .sense(egui::Sense::click())
@@ -435,7 +458,12 @@ impl App {
             .column(Column::initial(90.0))
             .column(Column::initial(90.0))
             .column(Column::initial(80.0))
-            .column(Column::remainder().at_least(120.0).clip(true))
+            .column(Column::remainder().at_least(120.0).clip(true));
+        let tabelle = match scroll_zu {
+            Some(r) => tabelle.scroll_to_row(r, None),
+            None => tabelle,
+        };
+        tabelle
             .header(22.0, |mut h| {
                 for (t, tip) in [
                     ("Anzeige", ""),
@@ -569,8 +597,16 @@ impl App {
             return;
         };
         let Some(a) = self.ads.iter().find(|a| a.id == id).cloned() else { return };
-        // Fehlende Preise sofort abfragen, sobald die Anzeige angesehen wird
-        if a.valuation.pending > 0 && self.refresh_requested.insert(a.id.clone()) {
+        // Fehlende Preise abfragen, sobald die Anzeige angesehen wird. Kurz warten, damit schnelles
+        // Durchblättern mit den Pfeiltasten nicht für jede Anzeige eine Abfrage startet.
+        if self.gewaehlt.as_ref().map(|(i, _)| i) != Some(&a.id) {
+            self.gewaehlt = Some((a.id.clone(), Instant::now()));
+        }
+        let lange_genug = self.gewaehlt.as_ref().is_some_and(|(_, t)| t.elapsed() >= Duration::from_millis(600));
+        if a.valuation.pending > 0 && !lange_genug {
+            ui.ctx().request_repaint_after(Duration::from_millis(650));
+        }
+        if a.valuation.pending > 0 && lange_genug && self.refresh_requested.insert(a.id.clone()) {
             self.send(Cmd::RefreshAd { id: a.id.clone(), force: false });
         }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
