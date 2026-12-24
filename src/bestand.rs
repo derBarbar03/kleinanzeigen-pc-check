@@ -508,6 +508,29 @@ pub fn statistik(b: &Bestand) -> Vec<KategorieStat> {
     out
 }
 
+/// Meldegrenze der Plattformen an das Finanzamt (Plattformen-Steuertransparenzgesetz, DAC7), je Plattform und Kalenderjahr
+pub const MELDEGRENZE_VERKAEUFE: usize = 30;
+pub const MELDEGRENZE_UMSATZ: f64 = 2000.0;
+
+/// Verkäufe je Monat in Ortszeit: ("2026-12", Anzahl, Umsatz ohne Abzug der Kosten), neueste zuerst
+pub fn monate(b: &Bestand) -> Vec<(String, usize, f64)> {
+    let mut m: std::collections::BTreeMap<String, (usize, f64)> = std::collections::BTreeMap::new();
+    for t in b.kaeufe.iter().flat_map(|k| k.teile.iter()).filter(|t| t.status == Status::Verkauft) {
+        let Some(monat) = t.verkauft_am.and_then(|s| chrono::DateTime::from_timestamp(s, 0)).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m").to_string()) else {
+            continue;
+        };
+        let e = m.entry(monat).or_default();
+        e.0 += 1;
+        e.1 += t.erloes.unwrap_or(0.0);
+    }
+    m.into_iter().rev().map(|(k, (n, u))| (k, n, u)).collect()
+}
+
+/// Verkäufe und Umsatz in einem Kalenderjahr, etwa "2026"
+pub fn jahr(b: &Bestand, jahr: &str) -> (usize, f64) {
+    monate(b).iter().filter(|(m, _, _)| m.starts_with(jahr)).fold((0, 0.0), |(n, u), (_, mn, mu)| (n + mn, u + mu))
+}
+
 /// Bestand als CSV für Excel: eine Zeile je Teil
 pub fn csv(b: &Bestand) -> String {
     let feld = |s: &str| {
@@ -620,6 +643,18 @@ mod tests {
         assert_eq!(k.rendite().map(|r| r.round()), Some(10.0), "220 - 200 = +20 auf 200");
         let s = statistik(&Bestand { kaeufe: vec![k], naechste_id: 0 });
         assert_eq!(s, vec![KategorieStat { kategorie: Category::Gpu, verkauft: 1, zum_marktwert: Some(1.1), tage: Some(6.0) }]);
+    }
+
+    #[test]
+    fn monate_und_jahr() {
+        let zeit = |s: &str| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap().and_local_timezone(chrono::Local).unwrap().timestamp();
+        let verkauft = |am: &str, e: f64| Teil { status: Status::Verkauft, erloes: Some(e), verkauft_am: Some(zeit(am)), ..Default::default() };
+        let k = Kauf { teile: vec![verkauft("2026-11-03 12:00", 100.0), verkauft("2026-12-01 12:00", 50.0), verkauft("2026-12-20 12:00", 30.0), verkauft("2025-12-20 12:00", 10.0)], ..Default::default() };
+        let b = Bestand { kaeufe: vec![k], naechste_id: 0 };
+        let m = monate(&b);
+        assert_eq!(m[0], ("2026-12".to_string(), 2, 80.0));
+        assert_eq!(m.len(), 3);
+        assert_eq!(jahr(&b, "2026"), (3, 180.0));
     }
 
     #[test]

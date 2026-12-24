@@ -841,6 +841,37 @@ impl App {
                 });
                 ui.add_space(8.0);
             }
+            // Verkäufe dieses Jahr gegen die Meldegrenze der Plattformen, dazu je Monat
+            let monate = bestand::monate(&self.bestand);
+            if !monate.is_empty() {
+                ui.add_space(10.0);
+                theme::section_title(ui, "Verkäufe", self.accent);
+                let dieses = chrono::Local::now().format("%Y").to_string();
+                let (n, umsatz) = bestand::jahr(&self.bestand, &dieses);
+                let nah = n * 10 >= bestand::MELDEGRENZE_VERKAEUFE * 8 || umsatz >= bestand::MELDEGRENZE_UMSATZ * 0.8;
+                ui.label(
+                    RichText::new(format!(
+                        "{dieses}: {n} von {} Verkäufen · {} von {} Umsatz",
+                        bestand::MELDEGRENZE_VERKAEUFE,
+                        euro(umsatz),
+                        euro(bestand::MELDEGRENZE_UMSATZ)
+                    ))
+                    .color(if nah { theme::YELLOW } else { theme::TEXT }),
+                )
+                .on_hover_text(
+                    "Plattformen wie Kleinanzeigen und eBay melden Verkäufer ab 30 Verkäufen oder 2.000 € Umsatz im Kalenderjahr an das \
+                     Finanzamt (Plattformen-Steuertransparenzgesetz). Die Grenze gilt je Plattform. Gezählt wird hier nur, was im Bestand steht. \
+                     Keine Steuerberatung.",
+                );
+                egui::Grid::new("monate").num_columns(3).spacing([24.0, 2.0]).show(ui, |ui| {
+                    for (monat, anzahl, summe) in monate.iter().take(12) {
+                        ui.label(RichText::new(monat).color(theme::TEXT_MUTED));
+                        ui.label(format!("{anzahl} verkauft"));
+                        ui.label(euro(*summe));
+                        ui.end_row();
+                    }
+                });
+            }
             // Was sich je Kategorie verkauft: Preis zum Marktwert und Dauer, hilft beim Ansetzen der nächsten Preise
             let stat = bestand::statistik(&self.bestand);
             if !stat.is_empty() {
