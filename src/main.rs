@@ -145,6 +145,8 @@ struct App {
     neu_ab: String,
     /// Gewählte Anzeige und seit wann, für die verzögerte Preisabfrage
     gewaehlt: Option<(String, Instant)>,
+    /// Zuletzt gesetzter Fenstertitel. Die App-Umgebung zeigt ihn im Tab und auf der Kachel.
+    fenstertitel: String,
 }
 
 impl App {
@@ -199,6 +201,7 @@ impl App {
             notiz: (String::new(), String::new()),
             neu_ab,
             gewaehlt: None,
+            fenstertitel: String::new(),
         }
     }
 
@@ -1154,6 +1157,17 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_events();
         self.ausschluss_aktualisieren();
+        // Deals im Titel, etwa "PC-Check · 2 Deals"
+        let deals = self.ads.iter().filter(|a| a.valuation.is_deal && a.gone_since.is_none() && !self.versteckt(a)).count();
+        let titel = match deals {
+            0 => "PC-Check".to_string(),
+            1 => "PC-Check · 1 Deal".to_string(),
+            n => format!("PC-Check · {n} Deals"),
+        };
+        if titel != self.fenstertitel {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(titel.clone()));
+            self.fenstertitel = titel;
+        }
         let bar = egui::Frame::new().fill(theme::BAR).inner_margin(egui::Margin::symmetric(10, 6));
         egui::Panel::top("top").frame(bar).show(ui, |ui| self.top_bar(ui));
         let side = egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::symmetric(8, 0));
