@@ -177,6 +177,20 @@ impl Kauf {
         self.gewinn() + self.restwert()
     }
 
+    /// Gewinn bisher im Verhältnis zu Kaufpreis und Fahrt, in Prozent
+    pub fn rendite(&self) -> Option<f64> {
+        (self.kosten() > 0.0).then(|| self.gewinn() / self.kosten() * 100.0)
+    }
+
+    /// Offene CPU, Mainboard und RAM: zusammen als Aufrüstkit verkaufbar
+    pub fn aufruestkit(&self) -> Vec<&Teil> {
+        let offen = |c: Category| self.teile.iter().find(|t| t.status.offen() && t.kategorie == Some(c));
+        match (offen(Category::Cpu), offen(Category::Mainboard)) {
+            (Some(cpu), Some(board)) => [Some(cpu), Some(board), offen(Category::Ram)].into_iter().flatten().collect(),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn fertig(&self) -> bool {
         !self.teile.is_empty() && self.teile.iter().all(|t| !t.status.offen())
     }
@@ -340,6 +354,9 @@ pub fn inserat(teil: &Teil, fuss: &str, ort: &str) -> (String, String, Option<f6
         None => "Teil",
     };
     let mut text = format!("Verkaufe {name}.\n\n{art} aus einem PC ausgebaut, gebraucht und voll funktionsfähig.\n");
+    if teil.kategorie == Some(Category::Case) {
+        text.push_str("Wegen der Größe nur Abholung.\n");
+    }
     if let Some(p) = preis {
         text.push_str(&format!("\nPreis: {p:.0} € VB\n"));
     }
@@ -350,6 +367,65 @@ pub fn inserat(teil: &Teil, fuss: &str, ort: &str) -> (String, String, Option<f6
         text.push('\n');
     }
     (titel, text, preis)
+}
+
+/// Inserat für mehrere Teile zusammen, etwa CPU, Mainboard und RAM als Aufrüstkit.
+/// Preis: Summe der Einzelpreise, glatt gerundet.
+pub fn inserat_paket(teile: &[&Teil], fuss: &str, ort: &str) -> (String, String, Option<f64>) {
+    let namen: Vec<String> = teile.iter().map(|t| t.name.replace(" (nicht genau genannt)", "")).collect();
+    let titel: String = format!("Aufrüstkit {}", namen.join(" + ")).chars().take(65).collect();
+    let einzeln: Vec<Option<f64>> = teile.iter().map(|t| t.angebot.or(t.schaetzung.map(glatter_preis))).collect();
+    let preis = einzeln.iter().all(Option::is_some).then(|| glatter_preis(einzeln.iter().flatten().sum()));
+    let mut text = String::from("Verkaufe als Paket, zusammen aus einem PC ausgebaut und gebraucht, voll funktionsfähig:\n\n");
+    for n in &namen {
+        text.push_str(&format!("- {n}\n"));
+    }
+    text.push_str("\nPassen zusammen, einfach einbauen und loslegen.\n");
+    if let Some(p) = preis {
+        text.push_str(&format!("\nPreis für alles: {p:.0} € VB\n"));
+    }
+    let fuss = fuss.replace("{ort}", ort.trim());
+    if !fuss.trim().is_empty() {
+        text.push('\n');
+        text.push_str(fuss.trim());
+        text.push('\n');
+    }
+    (titel, text, preis)
+}
+
+/// Verkäufe je Kategorie: wie viele, Erlös im Verhältnis zum Marktwert, Tage bis zum Verkauf
+#[derive(Clone, Debug, PartialEq)]
+pub struct KategorieStat {
+    pub kategorie: Category,
+    pub verkauft: usize,
+    /// Durchschnitt Erlös durch Marktwert, 1,0 heißt zum Marktwert verkauft
+    pub zum_marktwert: Option<f64>,
+    pub tage: Option<f64>,
+}
+
+pub fn statistik(b: &Bestand) -> Vec<KategorieStat> {
+    let mut out = Vec::new();
+    for c in Category::ALL {
+        let mut verhaeltnis = Vec::new();
+        let mut tage = Vec::new();
+        let mut n = 0;
+        for k in &b.kaeufe {
+            for t in k.teile.iter().filter(|t| t.status == Status::Verkauft && t.kategorie == Some(c)) {
+                n += 1;
+                if let (Some(e), Some(w)) = (t.erloes, t.schaetzung.filter(|w| *w > 0.0)) {
+                    verhaeltnis.push(e / w);
+                }
+                if let Some(am) = t.verkauft_am {
+                    tage.push(((am - k.datum).max(0) as f64) / 86_400.0);
+                }
+            }
+        }
+        let schnitt = |v: &[f64]| (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64);
+        if n > 0 {
+            out.push(KategorieStat { kategorie: c, verkauft: n, zum_marktwert: schnitt(&verhaeltnis), tage: schnitt(&tage) });
+        }
+    }
+    out
 }
 
 /// Bestand als CSV für Excel: eine Zeile je Teil
@@ -444,6 +520,26 @@ mod tests {
         assert!(b.hat_anzeige("42") && !b.hat_anzeige(""));
         let ids: std::collections::HashSet<u64> = k.teile.iter().map(|t| t.id).chain([k.id]).collect();
         assert_eq!(ids.len(), 3, "IDs eindeutig");
+    }
+
+    #[test]
+    fn aufruestkit_und_statistik() {
+        let mut k = Kauf { preis: 200.0, datum: 0, ..Default::default() };
+        k.teile = vec![
+            Teil { kategorie: Some(Category::Cpu), name: "i7-9700K".into(), schaetzung: Some(112.0), ..Default::default() },
+            Teil { kategorie: Some(Category::Mainboard), name: "Z390 (nicht genau genannt)".into(), schaetzung: Some(68.0), ..Default::default() },
+            Teil { kategorie: Some(Category::Ram), name: "16 GB DDR4".into(), schaetzung: Some(28.0), ..Default::default() },
+            Teil { kategorie: Some(Category::Gpu), status: Status::Verkauft, schaetzung: Some(200.0), erloes: Some(220.0), verkauft_am: Some(6 * 86_400), ..Default::default() },
+        ];
+        let kit = k.aufruestkit();
+        assert_eq!(kit.len(), 3);
+        let (titel, text, preis) = inserat_paket(&kit, "", "");
+        assert_eq!(titel, "Aufrüstkit i7-9700K + Z390 + 16 GB DDR4");
+        assert_eq!(preis, Some(210.0), "110 + 70 + 28 = 208, glatt 210");
+        assert!(text.contains("- Z390\n"));
+        assert_eq!(k.rendite().map(|r| r.round()), Some(10.0), "220 - 200 = +20 auf 200");
+        let s = statistik(&Bestand { kaeufe: vec![k], naechste_id: 0 });
+        assert_eq!(s, vec![KategorieStat { kategorie: Category::Gpu, verkauft: 1, zum_marktwert: Some(1.1), tage: Some(6.0) }]);
     }
 
     #[test]

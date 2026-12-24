@@ -42,7 +42,10 @@ einen Status (im Lager, inseriert, verkauft, behalten), ein Angebot, den Erlös 
 erlöst, Gewinn bisher, Wert im Lager, verkaufte und offene Teile und wie viele Tage ein Teil im Schnitt bis zum Verkauf braucht.
 „Inseriert“ schlägt einen glatten Preis aus dem Marktwert vor und zählt die Tage im Inserat, ab 21 Tagen gelb als Hinweis, den
 Preis zu senken. „Verkauft“ belegt Datum, Erlös (Angebot oder glatter Marktwert) und die Kosten je Teil aus den Einstellungen vor.
-Kommen die Preise einer Anzeige erst nach dem Kauf, übernimmt „Marktwerte aktualisieren“ sie in den Bestand. „Inserat“ kopiert
+Kommen die Preise einer Anzeige erst nach dem Kauf, übernimmt „Marktwerte aktualisieren“ sie in den Bestand. Sind CPU und Mainboard
+eines Kaufs noch offen, kopiert „Aufrüstkit“ ein gemeinsames Inserat für CPU, Mainboard und RAM mit Gesamtpreis. Je Kauf steht die
+erwartete Rendite, unten auf der Seite je Kategorie, wie viele Teile verkauft sind, zu wie viel Prozent vom Marktwert und nach wie
+vielen Tagen: So lassen sich die nächsten Preise besser ansetzen. Gehäuse bekommen im Inserat „nur Abholung“. „Inserat“ kopiert
 Titel, Text und Preisvorschlag für Kleinanzeigen in die Zwischenablage, der Text unter jedem Inserat steht in den Einstellungen unter
 Wiederverkauf. „eBay“ öffnet die verkauften Angebote zum Teil. „Als CSV“ speichert den ganzen Bestand für Excel. Gespeichert wird
 in `bestand.json` im Datenordner.

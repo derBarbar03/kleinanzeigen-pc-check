@@ -694,8 +694,23 @@ impl App {
                             ui.add_space(12.0);
                             let g = k.gewinn();
                             ui.label(RichText::new(format!("Gewinn bisher {}", euro_vz(g))).color(if g >= 0.0 { GREEN } else { theme::RED }));
-                            ui.label(RichText::new(format!("· erwartet {}", euro_vz(k.erwartet()))).color(theme::TEXT_MUTED))
-                                .on_hover_text("Wenn die offenen Teile zum Angebot oder Marktwert verkauft werden");
+                            let rendite = |g: f64| if k.kosten() > 0.0 { format!(" ({:+.0} %)", g / k.kosten() * 100.0) } else { String::new() };
+                            if k.fertig() {
+                                if let Some(r) = k.rendite() {
+                                    ui.label(RichText::new(format!("· Rendite {r:+.0} %")).color(theme::TEXT_MUTED)).on_hover_text("Gewinn im Verhältnis zu Kaufpreis und Fahrt");
+                                }
+                            } else {
+                                ui.label(RichText::new(format!("· erwartet {}{}", euro_vz(k.erwartet()), rendite(k.erwartet()))).color(theme::TEXT_MUTED))
+                                    .on_hover_text("Wenn die offenen Teile zum Angebot oder Marktwert verkauft werden, in Klammern die Rendite auf Kaufpreis und Fahrt");
+                            }
+                            let kit = k.aufruestkit();
+                            if !kit.is_empty() {
+                                let namen: Vec<&str> = kit.iter().map(|t| t.name.as_str()).collect();
+                                if ui.small_button("Aufrüstkit").on_hover_text(format!("Inserat für {} zusammen in die Zwischenablage", namen.join(", "))).clicked() {
+                                    let (titel, text, _) = bestand::inserat_paket(&kit, &fuss, &ort);
+                                    kopieren = Some(("das Aufrüstkit".into(), format!("{titel}\n\n{text}")));
+                                }
+                            }
                             if let Some(a) = anzeigen.iter().find(|a| !k.anzeige_id.is_empty() && a.id == k.anzeige_id) {
                                 if ui.small_button("Marktwerte aktualisieren").on_hover_text("Neuere Preise aus der Anzeige übernehmen").clicked() {
                                     let n = bestand::marktwerte_uebernehmen(k, a);
@@ -766,6 +781,33 @@ impl App {
                     });
                 });
                 ui.add_space(8.0);
+            }
+            // Was sich je Kategorie verkauft: Preis zum Marktwert und Dauer, hilft beim Ansetzen der nächsten Preise
+            let stat = bestand::statistik(&self.bestand);
+            if !stat.is_empty() {
+                ui.add_space(10.0);
+                theme::section_title(ui, "Verkauft nach Kategorie", self.accent);
+                egui::Grid::new("statistik").num_columns(4).spacing([24.0, 4.0]).show(ui, |ui| {
+                    for t in ["Kategorie", "verkauft", "zum Marktwert", "Tage bis Verkauf"] {
+                        ui.label(RichText::new(t).small().color(theme::TEXT_MUTED));
+                    }
+                    ui.end_row();
+                    for st in stat {
+                        ui.label(st.kategorie.name());
+                        ui.label(st.verkauft.to_string());
+                        match st.zum_marktwert {
+                            Some(v) => {
+                                let p = (v - 1.0) * 100.0;
+                                ui.label(RichText::new(format!("{p:+.0} %")).color(if p >= 0.0 { GREEN } else { theme::YELLOW }));
+                            }
+                            None => {
+                                ui.label("–");
+                            }
+                        }
+                        ui.label(st.tage.map(|t| format!("{t:.0}")).unwrap_or_else(|| "–".into()));
+                        ui.end_row();
+                    }
+                });
             }
         });
         self.kauf_entfernen = frage;
