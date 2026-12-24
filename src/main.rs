@@ -32,6 +32,9 @@ enum Tab {
     Log,
 }
 
+/// Ergebnis einer Marktwert-Abfrage für ein Teil im Bestand: Teil-ID, Wert, eBay-Link, Quelle
+type Marktwert = (u64, Option<f64>, Option<String>, String);
+
 #[derive(PartialEq, Clone, Copy)]
 enum Filter {
     All,
@@ -156,7 +159,7 @@ struct App {
     /// Kauf, dessen Entfernen noch bestätigt werden muss
     kauf_entfernen: Option<u64>,
     /// Laufende Abfrage von Marktwerten für Teile im Bestand: Teil-ID, Wert, eBay-Link, Quelle
-    wert_rx: Option<Receiver<Vec<(u64, Option<f64>, Option<String>, String)>>>,
+    wert_rx: Option<Receiver<Vec<Marktwert>>>,
 }
 
 impl App {
