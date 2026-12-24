@@ -33,7 +33,7 @@ Ausblenden.
 den Verlauf, der Filter „Preis gesenkt“ alle Anzeigen, die billiger geworden sind. Wird eine Anzeige dadurch zum Deal, meldet die
 App sie. Wird eine gemerkte Anzeige billiger, kommt eine eigene Meldung „Preis gesenkt“.
 
-**Meldungen**: Deals kommen als Windows-Benachrichtigung, ein Klick öffnet die Anzeige. Dazu auf Wunsch über Telegram.
+**Meldungen**: Deals kommen als Windows-Benachrichtigung, ein Klick öffnet die Anzeige. Dazu auf Wunsch über Telegram, „Testnachricht senden“ prüft Bot-Token und Chat-ID, das Ergebnis steht im Protokoll.
 
 **Neu**: Anzeigen, die seit dem letzten Start der App gefunden wurden, tragen ein „Neu“ in der Akzentfarbe, der Filter „Neu seit
 dem letzten Start“ zeigt nur sie.

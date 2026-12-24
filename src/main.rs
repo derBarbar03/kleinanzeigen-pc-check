@@ -691,7 +691,10 @@ impl App {
                 }
             });
             ui.add_space(12.0);
-            settings_grid(&mut self.edit, &mut self.home_text, self.accent, ui);
+            if settings_grid(&mut self.edit, &mut self.home_text, self.accent, ui) {
+                self.send(Cmd::TestNachricht(Box::new(self.edit.clone())));
+                self.status = "Testnachricht wird gesendet · Ergebnis im Protokoll".into();
+            }
             ui.add_space(8.0);
             let st = &self.stats;
             ui.label(format!("Anzeigen: {} online · {} offline · {} in Warteschlange · {}", st.ads, st.gone, st.queue, kb(st.store_bytes)));
@@ -721,7 +724,9 @@ fn coord_text(v: Option<f64>) -> String {
     v.map(|x| x.to_string().replace('.', ",")).unwrap_or_default()
 }
 
-fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: &mut egui::Ui) {
+/// Einstellungen als Raster. `true`, wenn "Testnachricht senden" gedrückt wurde.
+fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: &mut egui::Ui) -> bool {
+    let mut test = false;
     egui::Grid::new("settings").num_columns(2).spacing([24.0, 8.0]).min_col_width(220.0).show(ui, |ui| {
         let head = |ui: &mut egui::Ui, t: &str| {
             // Leerzeile als Abstand vor jedem weiteren Abschnitt: add_space ist im Grid nicht erlaubt
@@ -884,7 +889,11 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
         ui.label("Chat-ID");
         ui.text_edit_singleline(&mut s.telegram_chat);
         ui.end_row();
+        ui.label("");
+        test = ui.button("Testnachricht senden").on_hover_text("Mit den Angaben oben, auch ungespeichert. Ergebnis im Protokoll").clicked();
+        ui.end_row();
     });
+    test
 }
 
 /// Status in der Liste: nur Deal, möglicher Deal, Defekt oder fehlende Daten.

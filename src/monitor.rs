@@ -34,6 +34,8 @@ pub enum Cmd {
     /// Merken, ausblenden oder Notiz ändern. `None` lässt den Wert, wie er ist.
     Mark { id: String, starred: Option<bool>, hidden: Option<bool>, note: Option<String> },
     Settings(Box<Settings>),
+    /// Testnachricht über Telegram mit diesen, auch ungespeicherten Einstellungen
+    TestNachricht(Box<Settings>),
     ClearCache,
     Shutdown,
 }
@@ -600,10 +602,8 @@ impl State {
         if !s.telegram_enabled || s.telegram_token.is_empty() || s.telegram_chat.is_empty() {
             return false;
         }
-        let text = telegram_text(rec, s);
-        let url = format!("https://api.telegram.org/bot{}/sendMessage", s.telegram_token);
-        match ureq::post(&url).send_form(&[("chat_id", s.telegram_chat.as_str()), ("text", text.as_str()), ("parse_mode", "HTML"), ("disable_web_page_preview", "true")]) {
-            Ok(_) => true,
+        match telegram_senden(s, &telegram_text(rec, s), true) {
+            Ok(()) => true,
             Err(e) => {
                 self.log(format!("Telegram: {e}"));
                 false
@@ -645,6 +645,19 @@ impl State {
         self.save();
         self.log("Neubewertung fertig");
     }
+}
+
+/// Nachricht an den eingestellten Telegram-Chat. `html`: Text enthält <b> und Links.
+pub fn telegram_senden(s: &Settings, text: &str, html: bool) -> Result<(), String> {
+    if s.telegram_token.trim().is_empty() || s.telegram_chat.trim().is_empty() {
+        return Err("Bot-Token und Chat-ID fehlen".into());
+    }
+    let url = format!("https://api.telegram.org/bot{}/sendMessage", s.telegram_token.trim());
+    let mut felder = vec![("chat_id", s.telegram_chat.trim()), ("text", text), ("disable_web_page_preview", "true")];
+    if html {
+        felder.push(("parse_mode", "HTML"));
+    }
+    ureq::post(&url).send_form(&felder).map(|_| ()).map_err(|e| e.to_string())
 }
 
 pub fn telegram_text(rec: &AdRecord, s: &Settings) -> String {
@@ -770,6 +783,10 @@ pub fn spawn(settings: Settings, dir: PathBuf, market: Arc<MarketService>, fetch
                     st.log("Einstellungen gespeichert");
                 }
                 Some(Cmd::Mark { id, starred, hidden, note }) => st.mark(&id, starred, hidden, note),
+                Some(Cmd::TestNachricht(s)) => match telegram_senden(&s, "PC-Check · Testnachricht: Telegram ist richtig eingerichtet", false) {
+                    Ok(()) => st.log("Telegram: Testnachricht gesendet"),
+                    Err(e) => st.log(format!("Telegram: Testnachricht fehlgeschlagen · {e}")),
+                },
                 Some(Cmd::ClearCache) => {
                     st.market.clear_cache();
                     st.log("Preis-Cache geleert");
