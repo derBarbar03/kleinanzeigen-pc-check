@@ -60,6 +60,8 @@ pub struct Teil {
     pub inseriert_am: Option<i64>,
     /// Woher der Marktwert kommt, etwa "eBay verkauft (n=14)"
     pub quelle: String,
+    /// Suche auf Kleinanzeigen: was die Konkurrenz gerade verlangt
+    pub ka_link: Option<String>,
 }
 
 /// Ab so vielen Tagen im Inserat lohnt es sich, den Preis zu senken
@@ -260,6 +262,7 @@ impl Bestand {
                 name,
                 schaetzung: p.value,
                 link: p.ebay_url.clone(),
+                ka_link: p.ka_url.clone(),
                 quelle: p.source.clone(),
                 ..Default::default()
             });

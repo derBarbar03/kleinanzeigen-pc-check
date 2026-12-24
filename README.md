@@ -48,10 +48,11 @@ eines Kaufs noch offen, kopiert „Aufrüstkit“ ein gemeinsames Inserat für C
 erwartete Rendite, unten auf der Seite je Kategorie, wie viele Teile verkauft sind, zu wie viel Prozent vom Marktwert und nach wie
 vielen Tagen: So lassen sich die nächsten Preise besser ansetzen. Gehäuse bekommen im Inserat „nur Abholung“. „Inserat“ kopiert
 Titel, Text und Preisvorschlag für Kleinanzeigen in die Zwischenablage, der Text unter jedem Inserat steht in den Einstellungen unter
-Wiederverkauf. „eBay“ öffnet die verkauften Angebote zum Teil. „Als CSV“ speichert den ganzen Bestand für Excel. Gespeichert wird
+Wiederverkauf. „eBay“ öffnet die verkauften Angebote zum Teil, „KA“ die aktuellen Angebote auf Kleinanzeigen, also die Konkurrenz. „Als CSV“ speichert den ganzen Bestand für Excel. Gespeichert wird
 in `bestand.json` im Datenordner.
 
-**Einzelverkauf**: In der Detailansicht steht, was der Einzelverkauf nach Preis, Fahrt und Kosten je Teil bringt, mit und ohne
+**Einzelverkauf**: Die Sortierung „Ausschlachten“ ordnet die Liste nach dem Gewinn beim Einzelverkauf inklusive Netzteil, Gehäuse
+und HDDs. In der Detailansicht steht, was der Einzelverkauf nach Preis, Fahrt und Kosten je Teil bringt, mit und ohne
 Schätzungen, dazu der Marktwert von Netzteil, Gehäuse und HDDs, die beim Deal nicht eingerechnet werden, beim Verkauf aber Geld
 bringen.
 

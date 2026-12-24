@@ -32,8 +32,8 @@ enum Tab {
     Log,
 }
 
-/// Ergebnis einer Marktwert-Abfrage für ein Teil im Bestand: Teil-ID, Wert, eBay-Link, Quelle
-type Marktwert = (u64, Option<f64>, Option<String>, String);
+/// Ergebnis einer Marktwert-Abfrage für ein Teil im Bestand: Teil-ID, Wert, eBay-Link, Kleinanzeigen-Link, Quelle
+type Marktwert = (u64, Option<f64>, Option<String>, Option<String>, String);
 
 #[derive(PartialEq, Clone, Copy)]
 enum Filter {
@@ -86,16 +86,18 @@ enum Sort {
     Savings,
     Ratio,
     PriceAsc,
+    Ausschlachten,
 }
 
 impl Sort {
-    const ALL: [Sort; 4] = [Sort::Newest, Sort::Savings, Sort::Ratio, Sort::PriceAsc];
+    const ALL: [Sort; 5] = [Sort::Newest, Sort::Savings, Sort::Ratio, Sort::PriceAsc, Sort::Ausschlachten];
     fn name(self) -> &'static str {
         match self {
             Sort::Newest => "Neueste",
             Sort::Savings => "Größte Ersparnis",
             Sort::Ratio => "Bester Faktor",
             Sort::PriceAsc => "Günstigste",
+            Sort::Ausschlachten => "Ausschlachten",
         }
     }
 }
@@ -270,7 +272,7 @@ impl App {
         if let Some(rx) = &self.wert_rx {
             if let Ok(werte) = rx.try_recv() {
                 let mut n = 0;
-                for (id, wert, link, quelle) in werte {
+                for (id, wert, link, ka_link, quelle) in werte {
                     if let Some(t) = self.bestand.kaeufe.iter_mut().flat_map(|k| k.teile.iter_mut()).find(|t| t.id == id) {
                         if let Some(w) = wert {
                             n += usize::from(t.schaetzung != Some(w));
@@ -279,6 +281,9 @@ impl App {
                         }
                         if t.link.is_none() {
                             t.link = link;
+                        }
+                        if t.ka_link.is_none() {
+                            t.ka_link = ka_link;
                         }
                     }
                 }
@@ -343,6 +348,12 @@ impl App {
             Sort::Savings => v.sort_by(|a, b| num(b.valuation.diff, -1e9).total_cmp(&num(a.valuation.diff, -1e9))),
             Sort::Ratio => v.sort_by(|a, b| num(b.valuation.ratio, 0.0).total_cmp(&num(a.valuation.ratio, 0.0))),
             Sort::PriceAsc => v.sort_by(|a, b| num(a.price, 1e9).total_cmp(&num(b.price, 1e9))),
+            // Gewinn beim Einzelverkauf nach Kosten je Teil, dazu Netzteil, Gehäuse und HDDs
+            Sort::Ausschlachten => {
+                let k = self.settings.verkauf_kosten;
+                let wert = |a: &AdRecord| bestand::einzelverkauf(&a.valuation, k).map(|e| e.gewinn + e.zubrot).unwrap_or(-1e9);
+                v.sort_by(|a, b| wert(b).total_cmp(&wert(a)));
+            }
         }
         v
     }
@@ -803,6 +814,9 @@ impl App {
                                     if let Some(l) = &t.link {
                                         ui.hyperlink_to(RichText::new("eBay").small(), l).on_hover_text("Verkaufte Angebote auf eBay, zum Prüfen des Preises");
                                     }
+                                    if let Some(l) = &t.ka_link {
+                                        ui.hyperlink_to(RichText::new("KA").small(), l).on_hover_text("Was andere auf Kleinanzeigen gerade verlangen");
+                                    }
                                 });
                                 if ui.small_button("×").on_hover_text("Teil entfernen").clicked() {
                                     weg = Some(t.id);
@@ -875,7 +889,7 @@ impl App {
                     .map(|(id, kategorie, name)| {
                         let v = evaluate(&extract(&name, ""), None, false, None, &m, &deal, true);
                         let p = v.parts.iter().find(|p| kategorie.is_none_or(|c| c == p.category));
-                        (id, p.and_then(|p| p.value), p.and_then(|p| p.ebay_url.clone()), p.map(|p| p.source.clone()).unwrap_or_default())
+                        (id, p.and_then(|p| p.value), p.and_then(|p| p.ebay_url.clone()), p.and_then(|p| p.ka_url.clone()), p.map(|p| p.source.clone()).unwrap_or_default())
                     })
                     .collect();
                 m.set_priority(false);
