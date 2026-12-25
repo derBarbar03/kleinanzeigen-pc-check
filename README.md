@@ -77,6 +77,10 @@ Rechnung · Garantie“ (verneinte Angaben wie „ohne OVP“ zählen nicht). Wi
 im Bestand und damit im Inserat, der Filter „Einzelteile
 und Bundles“ zeigt nur diese. Abschalten lässt sich die Suche unter Einstellungen → Suche.
 
+**Vorsicht bei Schnäppchen**: Liegt der Preis unter 35 % des Marktwerts, steht in Liste und Detailansicht gelb „Vorsicht“, Windows-
+und Telegram-Meldungen sagen es dazu. Gerade bei Grafikkarten sind solche Anzeigen oft Betrug, defekt oder verkappte Tauschangebote,
+ausgeschlossen werden sie trotzdem nicht.
+
 **Suchaufträge**: Unter Einstellungen → Suchaufträge stehen gesuchte Teile mit Höchstpreis, etwa „RTX 3080“ bis 500 €. Mit
 „bundesweit mit Versand“ sucht PC-Check zusätzlich in ganz Deutschland nach dem Begriff, nur Anzeigen mit Versand: Einzelteile werden
 meist verschickt, der Umkreis spielt dann keine Rolle. Neue

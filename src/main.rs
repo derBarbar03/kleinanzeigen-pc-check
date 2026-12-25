@@ -634,6 +634,10 @@ impl App {
                                 if a.versand {
                                     ui.label(RichText::new("Versand").small().color(theme::TEXT_MUTED)).on_hover_text("Versand möglich: zählt Versandkosten statt Fahrt, wenn günstiger");
                                 }
+                                if a.valuation.verdaechtig {
+                                    ui.label(RichText::new("Vorsicht").small().color(theme::YELLOW))
+                                        .on_hover_text("Verdächtig günstig, unter einem Drittel des Marktwerts: oft Betrug, Defekt oder Tausch. Beschreibung genau lesen, nur bei Abholung bar zahlen");
+                                }
                                 // OVP, Rechnung, Restgarantie: mehr Wert beim Weiterverkauf
                                 let belege: Vec<&str> = a.extraction.flags.extras.iter().map(String::as_str).filter(|x| matches!(*x, "OVP" | "Rechnung" | "Garantie")).collect();
                                 if !belege.is_empty() {

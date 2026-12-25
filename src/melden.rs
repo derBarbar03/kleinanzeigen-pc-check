@@ -6,10 +6,12 @@ use crate::store::AdRecord;
 pub fn kopfzeile(rec: &AdRecord) -> String {
     let preis = rec.price.map(|p| format!("{p:.0} €")).unwrap_or_else(|| rec.price_text.clone());
     let vb = if rec.negotiable { " VB" } else { "" };
-    match rec.valuation.diff {
+    let kopf = match rec.valuation.diff {
         Some(d) => format!("Deal · {preis}{vb} · Differenz {d:+.0} €"),
         None => format!("Deal · {preis}{vb}"),
-    }
+    };
+    // Verdächtig günstig: gleich in der Meldung sagen
+    if rec.valuation.verdaechtig { format!("{kopf} · Vorsicht, sehr günstig") } else { kopf }
 }
 
 /// Früherer, höherer Preis, wenn der Verkäufer zuletzt gesenkt hat

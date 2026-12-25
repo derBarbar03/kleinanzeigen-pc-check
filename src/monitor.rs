@@ -812,6 +812,10 @@ pub fn telegram_text(rec: &AdRecord, s: &Settings) -> String {
     if let Some(t) = &rec.travel {
         lines.push(format!("Fahrt {:.0} km · {} · hin und zurück {:.2} €", t.km, crate::travel::fmt_minutes(t.minutes), s.travel.round_trip_cost(t)));
     }
+    // Hinweise wie "Vorsicht: nur 20 % vom Marktwert" oder "Nur Zubehör" gehören in die Nachricht
+    for w in v.warnings.iter().filter(|w| w.starts_with("Vorsicht") || w.starts_with("Nur Zubehör")) {
+        lines.push(format!("⚠ {}", esc(w)));
+    }
     lines.push(esc(&rec.location));
     lines.push(rec.url.clone());
     lines.join("\n")

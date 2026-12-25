@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 /// Bei Änderungen an der Bewertung erhöhen: gespeicherte Anzeigen werden dann beim Start neu berechnet.
 pub const VALUATION_VERSION: u32 = 4;
 
+/// Unter diesem Anteil am Marktwert gilt ein Preis als verdächtig günstig
+pub const VERDAECHTIG_ANTEIL: f64 = 0.35;
+
 /// Was eine Anzeige anbietet
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Art {
@@ -152,6 +155,8 @@ pub struct Valuation {
     pub stale: usize,
     pub missing: Vec<Category>,
     pub warnings: Vec<String>,
+    /// Preis unter 35 % des Marktwerts: oft Betrug, Defekt oder ein verkapptes Tauschangebot
+    pub verdaechtig: bool,
 }
 
 /// Kurze Übersicht der Quellen, eine Zeile je Quelle.
@@ -387,6 +392,13 @@ pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, travel_cos
     let blocked = f.wanted || f.trade || f.defect || f.integrated || f.multi || f.zubehoer.is_some();
     let (min_savings, min_ratio) = if komplett { (deal.min_savings_eur, deal.min_ratio) } else { (deal.teile_min_savings_eur, deal.teile_min_ratio) };
     let meets = |total: f64, p: f64| total - p >= min_savings && (p == 0.0 || total / p >= min_ratio);
+    // Zu gut, um wahr zu sein? Bei 1 € oder 0 € ("zu verschenken", Tausch) nicht, das ist eine andere Geschichte
+    if let Some(p) = price.filter(|p| *p >= 5.0) {
+        if v.worst > 0.0 && p < v.worst * VERDAECHTIG_ANTEIL {
+            v.verdaechtig = true;
+            v.warnings.push(format!("Vorsicht: nur {:.0} % vom Marktwert, Betrug, Defekt oder Tausch möglich", p / v.worst * 100.0));
+        }
+    }
     if let (Some(p), Some(pw), false) = (price, v.price_worst, blocked) {
         // Worst Case: genannte Teile gegen Preis plus Fahrt; Möglich: mit Schätzungen gegen den reinen Preis
         v.is_deal = core_listed && meets(v.worst, pw);
@@ -431,6 +443,16 @@ mod tests {
         m.settings.lock().unwrap().new_price_cap = false;
         let v = evaluate(&x, Some(100.0), false, None, &m, &DealSettings::default(), false);
         assert_eq!(v.parts.iter().find(|p| p.category == Category::Gpu).unwrap().value, Some(300.0));
+    }
+
+    #[test]
+    fn verdaechtig_guenstig() {
+        let m = market(&[("nvidia:rtx-4090", 1500.0)]);
+        let e = extract("RTX 4090 Founders Edition", "");
+        let v = evaluate(&e, Some(300.0), false, None, &m, &DealSettings::default(), false);
+        assert!(v.verdaechtig && v.warnings.iter().any(|w| w.starts_with("Vorsicht: nur 20 %")), "{:?}", v.warnings);
+        assert!(!evaluate(&e, Some(900.0), false, None, &m, &DealSettings::default(), false).verdaechtig);
+        assert!(!evaluate(&e, Some(1.0), false, None, &m, &DealSettings::default(), false).verdaechtig, "1 € ist kein Preis");
     }
 
     #[test]
