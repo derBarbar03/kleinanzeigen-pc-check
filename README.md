@@ -77,6 +77,10 @@ Rechnung · Garantie“ (verneinte Angaben wie „ohne OVP“ zählen nicht). Wi
 im Bestand und damit im Inserat, der Filter „Einzelteile
 und Bundles“ zeigt nur diese, die Auswahl daneben nur Anzeigen mit einer Teileart, etwa nur Grafikkarten. Abschalten lässt sich die Suche unter Einstellungen → Suche.
 
+**Abschlag auf Kleinanzeigen-Preise**: Standard ist eBay zuerst, also echte Verkaufspreise. Fehlen die, kommt der Wert von
+Kleinanzeigen, das sind Angebotspreise. Unter Einstellungen → Preise lässt sich darauf ein Abschlag setzen, etwa 10 %, die Quelle
+heißt dann „Kleinanzeigen -10 %“.
+
 **Vorsicht bei Schnäppchen**: Liegt der Preis unter 35 % des Marktwerts, steht in Liste und Detailansicht gelb „Vorsicht“, Windows-
 und Telegram-Meldungen sagen es dazu. Gerade bei Grafikkarten sind solche Anzeigen oft Betrug, defekt oder verkappte Tauschangebote,
 ausgeschlossen werden sie trotzdem nicht.

@@ -110,6 +110,9 @@ pub struct MarketSettings {
     pub min_samples: usize,
     pub cache_days: f64,
     pub max_lookups_per_cycle: usize,
+    /// Abschlag in Prozent auf Kleinanzeigen-Preise: Das sind Angebotspreise, verkauft wird oft darunter
+    #[serde(default)]
+    pub ka_abschlag: f64,
 }
 
 impl Default for MarketSettings {
@@ -123,6 +126,7 @@ impl Default for MarketSettings {
             min_samples: 4,
             cache_days: 3.0,
             max_lookups_per_cycle: 120,
+            ka_abschlag: 0.0,
         }
     }
 }
@@ -737,7 +741,12 @@ impl MarketService {
 /// Gebrauchtwert gemäß Preisbasis, auf Wunsch begrenzt auf den günstigsten Neupreis von Geizhals.
 /// Ohne Gebrauchtpreise gibt es keinen Wert: Ein Neupreis allein sagt nichts über den Gebrauchtwert.
 pub fn value(entry: &Entry, settings: &MarketSettings) -> Option<(f64, String)> {
-    let (v, src) = choose(entry, settings.basis)?;
+    let (mut v, mut src) = choose(entry, settings.basis)?;
+    // Angebotspreise von Kleinanzeigen auf Wunsch abwerten, eBay-Verkaufspreise bleiben
+    if src == "Kleinanzeigen" && settings.ka_abschlag > 0.0 {
+        v = (v * (1.0 - settings.ka_abschlag / 100.0)).round();
+        src = format!("Kleinanzeigen -{:.0} %", settings.ka_abschlag);
+    }
     match entry.gh.as_ref() {
         Some(gh) if settings.new_price_cap && gh.low < v => Some((gh.low.round(), "Neupreis".into())),
         _ => Some((v, src)),
@@ -761,6 +770,18 @@ pub fn choose(entry: &Entry, basis: PriceBasis) -> Option<(f64, String)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn abschlag_auf_kleinanzeigen() {
+        let e = Entry { ka: Some(Stats { median: 200.0, n: 10, low: 150.0, high: 250.0, examples: vec![] }), ..Default::default() };
+        let mut s = MarketSettings { new_price_cap: false, ..MarketSettings::default() };
+        assert_eq!(value(&e, &s), Some((200.0, "Kleinanzeigen".into())));
+        s.ka_abschlag = 10.0;
+        assert_eq!(value(&e, &s), Some((180.0, "Kleinanzeigen -10 %".into())));
+        // eBay-Verkaufspreise bleiben, wie sie sind
+        let eb = Entry { ebay: Some(Stats { median: 190.0, n: 8, low: 170.0, high: 210.0, examples: vec![] }), ..e };
+        assert_eq!(value(&eb, &s), Some((190.0, "eBay".into())));
+    }
+
     use super::*;
 
     #[test]

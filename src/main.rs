@@ -1601,6 +1601,11 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
             ui.checkbox(&mut s.market.use_geizhals, "Geizhals neu");
         });
         ui.end_row();
+        ui.label("Abschlag Kleinanzeigen");
+        ui.add(egui::DragValue::new(&mut s.market.ka_abschlag).range(0.0..=40.0).speed(0.5).suffix(" %")).on_hover_text(
+            "Kleinanzeigen-Preise sind Angebotspreise, verkauft wird oft darunter. Gilt nur, wenn der Wert von Kleinanzeigen kommt, etwa 10 %",
+        );
+        ui.end_row();
         ui.label("Neupreis als Obergrenze");
         ui.add_enabled(s.market.use_geizhals, egui::Checkbox::without_text(&mut s.market.new_price_cap))
             .on_hover_text("Gebrauchtwert höchstens so hoch wie der günstigste Neupreis bei Geizhals");
