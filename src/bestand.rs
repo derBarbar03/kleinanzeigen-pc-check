@@ -611,6 +611,18 @@ pub fn zustand_aus_extras(extras: &[String]) -> String {
     teile.join(", ")
 }
 
+/// Weiterverkauf einer Teile-Anzeige: Summe der glatten Verkaufspreise der genannten Teile und was nach Einkauf
+/// (Preis plus Versand oder Fahrt) und Kosten je Teil bleibt. `None` ohne Preis oder ohne Teil mit Wert.
+pub fn weiterverkauf(v: &Valuation, kosten_je_teil: f64) -> Option<(f64, f64)> {
+    let einstand = v.price_worst.or(v.price)?;
+    let werte: Vec<f64> = v.parts.iter().filter(|p| p.origin == Origin::Listed).filter_map(|p| p.value).collect();
+    if werte.is_empty() {
+        return None;
+    }
+    let erloes: f64 = werte.iter().map(|w| glatter_preis(*w)).sum();
+    Some((erloes, erloes - einstand - werte.len() as f64 * kosten_je_teil))
+}
+
 /// Höchstes Gebot für eine Anzeige, damit nach Fahrt und Kosten je Teil noch `ziel` Euro Gewinn bleiben.
 /// Gerechnet mit den genau genannten Teilen. `None`, wenn kein Teil einen Marktwert hat oder nichts übrig bleibt.
 pub fn hoechstgebot(v: &Valuation, kosten_je_teil: f64, ziel: f64) -> Option<f64> {
@@ -1183,6 +1195,28 @@ mod tests {
         assert_eq!(e.gewinn_moeglich, 370.0 - 262.0 - 12.0);
         assert_eq!(e.zubrot, 26.0);
         assert!(einzelverkauf(&Valuation::default(), 4.0).is_none());
+    }
+
+    #[test]
+    fn weiterverkauf_rechnet() {
+        let pv = |v: f64| PartValue {
+            category: Category::Gpu,
+            label: String::new(),
+            origin: Origin::Listed,
+            value: Some(v),
+            source: String::new(),
+            detail: String::new(),
+            note: None,
+            evidence: String::new(),
+            query: None,
+            ka_url: None,
+            ebay_url: None,
+            gh_url: None,
+            stale: false,
+        };
+        let v = Valuation { parts: vec![pv(226.0)], price: Some(150.0), price_worst: Some(156.5), ..Default::default() };
+        assert_eq!(weiterverkauf(&v, 3.0), Some((230.0, 230.0 - 156.5 - 3.0)));
+        assert_eq!(weiterverkauf(&Valuation::default(), 3.0), None);
     }
 
     #[test]

@@ -494,8 +494,9 @@ impl State {
             lat: d.lat,
             lon: d.lon,
             valuation: Valuation::default(),
-            teil: it.teil,
-            versand: it.versand,
+            // Teile-Anzeige auch, wenn sie per Link kommt: Die Kategorie steht in der Adresse
+            teil: it.teil || kleinanzeigen::ist_teile_url(&it.url),
+            versand: it.versand || d.versand,
             ..Default::default()
         };
         rec.travel = self.compute_travel(&rec);
@@ -683,7 +684,18 @@ impl State {
         if self.settings.ausgeschlossen(rec) || self.ruhe() {
             return;
         }
-        let kopf = format!("Suchauftrag {} · {}", s.text(), rec.price_text);
+        let mut kopf = format!("Suchauftrag {} · {}", s.text(), rec.price_text);
+        // Marktwert und Differenz gleich mitschicken: entscheiden ohne die App zu öffnen
+        let v = &rec.valuation;
+        if v.worst > 0.0 {
+            kopf.push_str(&format!(" · Marktwert {:.0} €", v.worst));
+            if let Some(d) = v.diff {
+                kopf.push_str(&format!(", {d:+.0} €"));
+            }
+        }
+        if v.verdaechtig {
+            kopf.push_str(" · Vorsicht, sehr günstig");
+        }
         let text = format!("{}\n{}", rec.title, rec.location);
         if self.settings.windows_notify {
             crate::melden::windows_text(&kopf, &text, &rec.url);

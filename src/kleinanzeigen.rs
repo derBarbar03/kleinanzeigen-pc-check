@@ -40,6 +40,9 @@ pub struct AdDetail {
     /// ungefähre Lage des Angebots (aus den Seiten-Metadaten)
     pub lat: Option<f64>,
     pub lon: Option<f64>,
+    /// Versand angeboten, aus den Seitendaten ("Versand":"ja")
+    #[serde(default)]
+    pub versand: bool,
 }
 
 fn sel(s: &str) -> Selector {
@@ -272,7 +275,13 @@ pub fn parse_ad_page(html: &str) -> AdDetail {
         location: one("#viewad-locality").map(text_of).unwrap_or_default(),
         date_text: one("#viewad-extra-info span").map(text_of).unwrap_or_default(),
         details,
+        versand: html.contains(r#""Versand":"ja""#),
     }
+}
+
+/// Liegt die Anzeige in "PC-Zubehör & Software"? Die Kategorie steht in der Adresse: ".../3607067249-225-9268"
+pub fn ist_teile_url(url: &str) -> bool {
+    url.contains(&format!("-{TEILE_ID}-"))
 }
 
 /// Mittelpunkt des Suchorts aus der Ergebnisseite ("lat":"48.5879","lon":"8.8793").
@@ -312,6 +321,15 @@ pub fn list_km(location: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn versand_und_kategorie_der_anzeige() {
+        let html = r#"<html><script>var x = {"Art":"grafikkarten","Zustand":"like_new","Versand":"ja"};</script><h1 id="viewad-title">RTX 3070 Ti</h1></html>"#;
+        assert!(parse_ad_page(html).versand);
+        assert!(!parse_ad_page("<html><h1 id=\"viewad-title\">PC</h1></html>").versand);
+        assert!(ist_teile_url("https://www.kleinanzeigen.de/s-anzeige/rtx-3070-ti/3607067249-225-9268"));
+        assert!(!ist_teile_url("https://www.kleinanzeigen.de/s-anzeige/gaming-pc/3605798768-228-8209"));
+    }
+
     #[test]
     fn versand_suche() {
         assert_eq!(

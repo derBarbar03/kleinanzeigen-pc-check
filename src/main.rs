@@ -1394,12 +1394,15 @@ impl App {
             }
             ui.add_space(6.0);
             // Verhandeln: höchstens so viel bieten, dass der Mindestgewinn aus den Deal-Einstellungen bleibt
-            if let Some(gebot) = bestand::hoechstgebot(&a.valuation, self.settings.verkauf_kosten, self.settings.deal.min_savings_eur) {
+            // Mindestgewinn wie beim Deal: für Einzelteile und Bundles der niedrigere aus den Teile-Einstellungen
+            let teile_anzeige = matches!(art(&a.extraction), Art::Einzelteil | Art::Bundle);
+            let ziel = if teile_anzeige { self.settings.deal.teile_min_savings_eur } else { self.settings.deal.min_savings_eur };
+            if let Some(gebot) = bestand::hoechstgebot(&a.valuation, self.settings.verkauf_kosten, ziel) {
                 ui.horizontal(|ui| {
                     let r = ui.label(RichText::new(format!("Höchstens bieten {}", euro(gebot))).color(theme::TEXT));
                     r.on_hover_text(format!(
-                        "Marktwert der genannten Teile minus Fahrt, Kosten je Teil und {} € Mindestgewinn (Einstellungen, Deal)",
-                        self.settings.deal.min_savings_eur
+                        "Marktwert der genannten Teile minus Versand oder Fahrt, Kosten je Teil und {} € Mindestgewinn (Einstellungen, Deal)",
+                        ziel
                     ));
                     // Bei VB 90 % vom Preis, sonst der Preis, nie über dem Höchstgebot
                     let angebot = match a.price {
@@ -1416,6 +1419,13 @@ impl App {
                         self.status = "Nachricht an den Verkäufer kopiert".into();
                     }
                 });
+            }
+            // Einzelteil oder Bundle: was der Weiterverkauf bringt, nach Einkauf mit Versand oder Fahrt und Kosten je Teil
+            if matches!(art(&a.extraction), Art::Einzelteil | Art::Bundle) {
+                if let Some((erloes, bleibt)) = bestand::weiterverkauf(&a.valuation, self.settings.verkauf_kosten) {
+                    ui.label(RichText::new(format!("Weiterverkauf für etwa {} · bleibt etwa {}", euro(erloes), euro_vz(bleibt))).color(if bleibt > 0.0 { GREEN } else { theme::TEXT_MUTED }))
+                        .on_hover_text("Glatte Verkaufspreise der genannten Teile minus Preis, Versand oder Fahrt und Kosten je Teil (Einstellungen, Wiederverkauf)");
+                }
             }
             // Schon im Lager? Vorsicht, wenn sich dieselben Teile stapeln
             let lager = self.bestand.schon_im_lager(&a);
@@ -1885,7 +1895,7 @@ fn valuation_view(ui: &mut egui::Ui, v: &Valuation, price: Option<String>) {
             ui.label(RichText::new(p).size(18.0).strong());
             ui.end_row();
             if let (Some(pw), Some(_)) = (v.price_worst, v.travel_cost) {
-                ui.label("Mit Fahrt");
+                ui.label("Mit Fahrt/Versand").on_hover_text("Preis plus Fahrt hin und zurück, bei Versand die Versandkosten, wenn günstiger");
                 ui.label(RichText::new(eur(pw)).size(18.0));
                 ui.end_row();
             }
