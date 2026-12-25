@@ -498,6 +498,13 @@ pub fn nachricht_an_verkaeufer(titel: &str, gebot: f64) -> String {
     )
 }
 
+/// Datum "TT.MM.JJJJ" oder "TT.MM.JJ" als Unix-Zeit, 12 Uhr Ortszeit
+pub fn datum_lesen(text: &str) -> Option<i64> {
+    let t = text.trim();
+    let d = chrono::NaiveDate::parse_from_str(t, "%d.%m.%Y").ok().filter(|d| chrono::Datelike::year(d) >= 2000).or_else(|| chrono::NaiveDate::parse_from_str(t, "%d.%m.%y").ok())?;
+    d.and_hms_opt(12, 0, 0)?.and_local_timezone(chrono::Local).single().map(|z| z.timestamp())
+}
+
 /// Glatter Angebotspreis: unter 20 € auf ganze Euro, unter 100 € auf 5 €, darüber auf 10 €
 pub fn glatter_preis(wert: f64) -> f64 {
     let schritt = if wert < 20.0 {
@@ -782,6 +789,16 @@ mod tests {
         assert_eq!(m[0], ("2026-12".to_string(), 2, 80.0));
         assert_eq!(m.len(), 3);
         assert_eq!(jahr(&b, "2026"), (3, 180.0));
+    }
+
+    #[test]
+    fn datum() {
+        let t = datum_lesen(" 03.11.2026 ").unwrap();
+        let d = chrono::DateTime::from_timestamp(t, 0).unwrap().with_timezone(&chrono::Local);
+        assert_eq!(d.format("%d.%m.%Y %H:%M").to_string(), "03.11.2026 12:00");
+        assert_eq!(datum_lesen("3.11.26"), Some(t));
+        assert_eq!(datum_lesen("31.02.2026"), None);
+        assert_eq!(datum_lesen("gestern"), None);
     }
 
     #[test]

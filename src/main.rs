@@ -802,7 +802,7 @@ impl App {
                             if !k.url.is_empty() {
                                 ui.hyperlink_to("Anzeige ->", &k.url);
                             }
-                            ui.label(RichText::new(fmt_tag(k.datum)).small().color(theme::TEXT_MUTED));
+                            geaendert |= datum_feld(ui, &mut k.datum, egui::Id::unique(("kaufdatum", k.id))).on_hover_text("Kaufdatum, TT.MM.JJJJ").changed();
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if frage == Some(k.id) {
                                     if ui.button("Abbrechen").clicked() {
@@ -919,6 +919,11 @@ impl App {
                                         geaendert = true;
                                     }
                                     if t.status == Status::Verkauft {
+                                        let mut am = t.verkauft_am.unwrap_or(jetzt);
+                                        if datum_feld(ui, &mut am, egui::Id::unique(("verkauft", t.id))).on_hover_text("Verkauft am, TT.MM.JJJJ").changed() {
+                                            t.verkauft_am = Some(am);
+                                            geaendert = true;
+                                        }
                                         egui::ComboBox::from_id_salt(("kanal", t.id)).width(110.0).selected_text(t.kanal.name()).show_ui(ui, |ui| {
                                             for k in bestand::Kanal::ALLE {
                                                 geaendert |= ui.selectable_value(&mut t.kanal, k, k.name()).changed();
@@ -1895,6 +1900,32 @@ fn euro_optional_r(ui: &mut egui::Ui, v: &mut Option<f64>) -> egui::Response {
     );
     if r.changed() {
         *v = (x > 0.0).then_some(x);
+    }
+    r
+}
+
+/// Datumsfeld "TT.MM.JJJJ": Beim Tippen bleibt der Text, beim Verlassen wird er gelesen. Ungültiges verfällt.
+/// Die Antwort meldet `changed`, wenn sich das Datum geändert hat.
+fn datum_feld(ui: &mut egui::Ui, ts: &mut i64, id: egui::Id) -> egui::Response {
+    let puffer = id.with("text");
+    let mut text = ui.data_mut(|d| d.get_temp::<String>(puffer)).unwrap_or_else(|| fmt_tag(*ts));
+    let mut r = ui.add(egui::TextEdit::singleline(&mut text).id(id).min_size(egui::vec2(96.0, 0.0)).desired_width(96.0));
+    if r.has_focus() {
+        ui.data_mut(|d| d.insert_temp(puffer, text.clone()));
+    }
+    let mut neu = false;
+    if r.lost_focus() {
+        if let Some(t) = bestand::datum_lesen(&text).filter(|t| *t != *ts) {
+            *ts = t;
+            neu = true;
+        }
+        ui.data_mut(|d| d.remove::<String>(puffer));
+    }
+    // Nur eine echte Datumsänderung zählt, nicht jeder Tastendruck
+    if neu {
+        r.mark_changed();
+    } else if r.changed() {
+        r.flags.remove(egui::response::Flags::CHANGED);
     }
     r
 }
