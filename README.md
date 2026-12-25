@@ -41,7 +41,7 @@ in der Liste „Gekauft · in den Bestand“. Für Käufe außerhalb der Suche, 
 einfügen, auswerten und dort „Gekauft · in den Bestand“ wählen. Solche Anzeigen tragen in der Liste ein grünes „Bestand“. Kaufpreis, Fahrtkosten und alle erkannten Teile mit ihrem Marktwert landen auf der Seite **Bestand**. Dort hat jedes Teil
 einen Status (im Lager, inseriert, verkauft, behalten), ein Angebot, den Erlös und die Kosten beim Verkauf. Oben stehen investiert,
 erlöst, Gewinn bisher, Wert im Lager, verkaufte und offene Teile und wie viele Tage ein Teil im Schnitt bis zum Verkauf braucht.
-„Inseriert“ schlägt einen glatten Preis aus dem Marktwert vor und zählt die Tage im Inserat, ab 21 Tagen gelb als Hinweis, den
+Kopieren eines Inserats setzt ein Teil aus dem Lager auf „Inseriert“. „Inseriert“ schlägt einen glatten Preis aus dem Marktwert vor und zählt die Tage im Inserat, ab 21 Tagen gelb als Hinweis, den
 Preis zu senken. „Verkauft“ belegt Datum, Erlös (Angebot oder glatter Marktwert) und die Kosten je Teil aus den Einstellungen vor.
 „Marktwerte abfragen“ holt für die offenen Teile eines Kaufs aktuelle Marktwerte wie unter „Text prüfen“, auch für Käufe von
 Hand, und ergänzt bei Teilen von Hand die erkannte Kategorie. Beim Darüberfahren über den Marktwert steht, woher er kommt, der Wert beim Kauf und die Spanne mit der Zahl der Angebote, etwa
@@ -87,7 +87,8 @@ ausgeschlossen werden sie trotzdem nicht.
 
 **Suchaufträge**: Unter Einstellungen → Suchaufträge stehen gesuchte Teile mit Höchstpreis, etwa „RTX 3080“ bis 500 €. Mit
 „bundesweit mit Versand“ sucht PC-Check zusätzlich in ganz Deutschland nach dem Begriff, nur Anzeigen mit Versand: Einzelteile werden
-meist verschickt, der Umkreis spielt dann keine Rolle. Neue
+meist verschickt, der Umkreis spielt dann keine Rolle. Am schnellsten geht ein Suchauftrag per Rechtsklick auf eine Anzeige:
+„Suchauftrag: RTX 3080 bis 300 €“ nimmt das wichtigste Teil, bis 75 % seines Marktwerts, bundesweit mit Versand. Neue
 Anzeigen, in denen alle Wörter vorkommen und die nicht mehr kosten, kommen als Meldung über Windows und Telegram, mit Ruhezeit und
 Ausschlusswörtern wie bei Deals. Der Filter „Suchaufträge“ zeigt alle Treffer.
 

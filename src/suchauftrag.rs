@@ -30,6 +30,17 @@ impl Suchauftrag {
     }
 }
 
+/// Suchauftrag aus dem wichtigsten Teil einer Anzeige: Grafikkarte vor CPU vor Mainboard vor RAM vor Speicher,
+/// Höchstpreis 75 % des Marktwerts, glatt gerundet, bundesweit mit Versand. `None` ohne passendes Teil mit Wert.
+pub fn aus_anzeige(rec: &AdRecord) -> Option<Suchauftrag> {
+    use crate::model::Category::*;
+    let p = [Gpu, Cpu, Mainboard, Ram, Storage]
+        .iter()
+        .find_map(|c| rec.valuation.parts.iter().find(|p| p.category == *c && p.value.is_some() && p.origin == crate::valuation::Origin::Listed))?;
+    let wert = p.value?;
+    Some(Suchauftrag { begriff: p.label.clone(), max_preis: crate::bestand::glatter_preis(wert * 0.75), bundesweit: true })
+}
+
 /// Erster passender Suchauftrag
 pub fn treffer<'a>(auftraege: &'a [Suchauftrag], rec: &AdRecord) -> Option<&'a Suchauftrag> {
     auftraege.iter().find(|s| s.passt(rec))
@@ -53,5 +64,25 @@ mod tests {
         let auftraege = [s("rtx 3090", 0.0), s("3080", 0.0)];
         assert_eq!(treffer(&auftraege, &rec).map(|a| a.begriff.as_str()), Some("3080"));
         assert_eq!(s("RTX 3080 ", 500.0).text(), "RTX 3080 bis 500 €");
+        // Aus einer Anzeige: das wichtigste Teil mit Wert
+        let mut a = AdRecord::default();
+        let pv = |c: crate::model::Category, label: &str, v: f64| crate::valuation::PartValue {
+            category: c,
+            label: label.into(),
+            origin: crate::valuation::Origin::Listed,
+            value: Some(v),
+            source: String::new(),
+            detail: String::new(),
+            note: None,
+            evidence: String::new(),
+            query: None,
+            ka_url: None,
+            ebay_url: None,
+            gh_url: None,
+            stale: false,
+        };
+        a.valuation.parts = vec![pv(crate::model::Category::Ram, "16 GB DDR4", 40.0), pv(crate::model::Category::Gpu, "NVIDIA GeForce RTX 3080", 400.0)];
+        assert_eq!(aus_anzeige(&a), Some(Suchauftrag { begriff: "NVIDIA GeForce RTX 3080".into(), max_preis: 300.0, bundesweit: true }));
+        assert_eq!(aus_anzeige(&AdRecord::default()), None);
     }
 }

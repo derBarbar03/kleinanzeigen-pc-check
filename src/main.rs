@@ -564,6 +564,7 @@ impl App {
         let mut clicked: Option<String> = None;
         let mut markiert: Option<(String, Option<bool>, Option<bool>)> = None;
         let mut gekauft: Option<String> = None;
+        let mut neuer_auftrag: Option<pc_check::suchauftrag::Suchauftrag> = None;
         let im_bestand: std::collections::HashSet<String> = self.bestand.kaeufe.iter().map(|k| k.anzeige_id.clone()).filter(|i| !i.is_empty()).collect();
         let title_w = (ui.available_width() - 470.0).max(260.0);
         // Text in der Liste nicht markierbar, sonst schluckt die Textauswahl den Klick auf die Zeile
@@ -722,11 +723,29 @@ impl App {
                             gekauft = Some(a.id.clone());
                             ui.close();
                         }
+                        // Mehr davon finden: Suchauftrag für das wichtigste Teil, bundesweit mit Versand
+                        if let Some(s) = pc_check::suchauftrag::aus_anzeige(a) {
+                            if ui.button(format!("Suchauftrag: {}", s.text())).on_hover_text("Bundesweit mit Versand, bis 75 % des Marktwerts. Ändern unter Einstellungen").clicked() {
+                                neuer_auftrag = Some(s);
+                                ui.close();
+                            }
+                        }
                     });
                 });
             });
         if let Some((id, starred, hidden)) = markiert {
             self.send(Cmd::Mark { id, starred, hidden, note: None });
+        }
+        if let Some(s) = neuer_auftrag {
+            if self.settings.suchauftraege.iter().any(|x| x.begriff.eq_ignore_ascii_case(&s.begriff)) {
+                self.status = format!("Suchauftrag {} gibt es schon", s.begriff);
+            } else {
+                self.status = format!("Suchauftrag {} angelegt", s.text());
+                self.settings.suchauftraege.push(s.clone());
+                self.edit.suchauftraege.push(s);
+                self.settings.save(&self.dir);
+                self.send(Cmd::Settings(Box::new(self.settings.clone())));
+            }
         }
         if let Some(a) = gekauft.and_then(|id| self.ads.iter().find(|a| a.id == id).cloned()) {
             self.bestand.aus_anzeige(&a, chrono::Utc::now().timestamp());
@@ -1091,6 +1110,11 @@ impl App {
                                     if r.clicked() {
                                         let (titel, text, _) = bestand::inserat(t, &fuss, &ort);
                                         kopieren = Some((t.name.clone(), format!("{titel}\n\n{text}")));
+                                        // Wer das Inserat kopiert, stellt es gleich ein: aus dem Lager nach Inseriert
+                                        if t.status == Status::Lager {
+                                            t.status_setzen(Status::Inseriert, jetzt, verkauf_kosten);
+                                            geaendert = true;
+                                        }
                                     }
                                     r.context_menu(|ui| {
                                         // Preisstrategie: setzt das Angebot und kopiert gleich das Inserat
@@ -1098,6 +1122,9 @@ impl App {
                                             if ui.button("Schnell verkaufen: 10 % unter Marktwert").clicked() {
                                                 t.angebot_vom_markt(0.9);
                                                 geaendert = true;
+                                                if t.status == Status::Lager {
+                                                    t.status_setzen(Status::Inseriert, jetzt, verkauf_kosten);
+                                                }
                                                 let (titel, text, _) = bestand::inserat(t, &fuss, &ort);
                                                 kopieren = Some((t.name.clone(), format!("{titel}\n\n{text}")));
                                                 ui.close();
@@ -1105,6 +1132,9 @@ impl App {
                                             if ui.button("Mit Luft zum Verhandeln: 10 % über Marktwert").clicked() {
                                                 t.angebot_vom_markt(1.1);
                                                 geaendert = true;
+                                                if t.status == Status::Lager {
+                                                    t.status_setzen(Status::Inseriert, jetzt, verkauf_kosten);
+                                                }
                                                 let (titel, text, _) = bestand::inserat(t, &fuss, &ort);
                                                 kopieren = Some((t.name.clone(), format!("{titel}\n\n{text}")));
                                                 ui.close();
@@ -1112,6 +1142,10 @@ impl App {
                                             ui.separator();
                                         }
                                         if ui.button("Für eBay kopieren").clicked() {
+                                            if t.status == Status::Lager {
+                                                t.status_setzen(Status::Inseriert, jetzt, verkauf_kosten);
+                                                geaendert = true;
+                                            }
                                             let (titel, text, _) = bestand::inserat_fuer(t, &fuss, &ort, bestand::Plattform::Ebay);
                                             kopieren = Some((format!("{} (eBay)", t.name), format!("{titel}\n\n{text}")));
                                             ui.close();
