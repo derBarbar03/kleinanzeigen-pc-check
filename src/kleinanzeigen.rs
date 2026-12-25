@@ -109,6 +109,12 @@ pub fn parse_total(html: &str) -> Option<usize> {
 /// Kleinanzeigen zeigt höchstens 50 Seiten à 25 Anzeigen.
 pub const MAX_RESULTS: usize = 1250;
 
+/// Bundesweite Suche in "PC-Zubehör & Software" nach einem Begriff, nur Angebote mit Versand, neueste zuerst.
+/// Für Einzelteile: Die werden meist verschickt, der Umkreis spielt dann keine Rolle.
+pub fn versand_suche_url(begriff: &str) -> String {
+    format!("{BASE}/{TEILE_SLUG}/anzeige:angebote/{}/k0c{TEILE_ID}+pc_zubehoer_software.versand_s:ja", slug(begriff))
+}
+
 /// Bundesweite Suche in "PC-Zubehör & Software" (c225), nur Angebote.
 pub fn market_search_url(query: &str) -> String {
     market_search_url_page(query, 1)
@@ -306,6 +312,14 @@ pub fn list_km(location: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn versand_suche() {
+        assert_eq!(
+            versand_suche_url("RTX 3080"),
+            "https://www.kleinanzeigen.de/s-pc-zubehoer-software/anzeige:angebote/rtx-3080/k0c225+pc_zubehoer_software.versand_s:ja"
+        );
+    }
+
     #[test]
     fn versand_aus_der_suche() {
         let html = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/search_2026.html")).unwrap();

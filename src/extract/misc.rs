@@ -141,6 +141,35 @@ static EXTRAS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     ]
 });
 
+/// Leerer Karton oder nur Verpackung: verkauft wird nicht das Teil
+const NUR_VERPACKUNG: [&str; 12] = [
+    "leerkarton", "leere ovp", "leere verpackung", "leerer karton", "nur ovp", "nur karton", "nur verpackung", "nur die ovp",
+    "nur die verpackung", "ovp ohne", "karton ohne", "verpackung ohne",
+];
+/// Teile eines Teils: allein verkauft Zubehör, mit "mit", "inkl." oder "+" davor gehören sie zum Teil
+const TEIL_ZUBEHOER: [&str; 11] = ["kühler", "backplate", "wasserkühler", "waterblock", "wasserblock", "kühlblock", "halterung", "stütze", "riser", "bracket", "kühlkörper"];
+
+/// Verkauft der Titel nur Zubehör zu einem Teil? Dann der Grund, etwa "Leerkarton" oder "Kühler".
+fn nur_zubehoer(titel: &str) -> Option<String> {
+    if let Some(w) = NUR_VERPACKUNG.iter().find(|w| titel.contains(**w)) {
+        return Some(if w.contains("karton") { "Leerkarton".into() } else { "nur Verpackung".into() });
+    }
+    for w in TEIL_ZUBEHOER {
+        for (i, _) in titel.match_indices(w) {
+            let davor: String = titel[..i].chars().rev().take(30).collect::<Vec<_>>().into_iter().rev().collect();
+            let gehoert_dazu = ["mit ", "inkl", "+", " und ", "samt ", "incl", "plus "].iter().any(|x| davor.contains(x));
+            if !gehoert_dazu {
+                let mut grund = w.to_string();
+                if let Some(c) = grund.get_mut(0..1) {
+                    c.make_ascii_uppercase();
+                }
+                return Some(grund);
+            }
+        }
+    }
+    None
+}
+
 /// Originalverpackung, Rechnung, Restgarantie. "Keine Garantie" steht in fast jeder Privatanzeige,
 /// deshalb bei Garantie nur eindeutige Wendungen.
 const BELEGE: [(&str, &[&str]); 3] = [
@@ -271,6 +300,7 @@ pub fn flags(title: &Doc, desc: &Doc) -> Flags {
             f.extras.push(name.to_string());
         }
     }
+    f.zubehoer = nur_zubehoer(tt);
     if let Some(m) = INTEGRATED.find(tt) {
         f.integrated = true;
         f.integrated_reason = Some(device_name(m.as_str()));

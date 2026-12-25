@@ -10,6 +10,8 @@ pub struct Suchauftrag {
     pub begriff: String,
     /// Höchstpreis der Anzeige, 0 heißt egal
     pub max_preis: f64,
+    /// Zusätzlich bundesweit suchen, nur Anzeigen mit Versand
+    pub bundesweit: bool,
 }
 
 impl Suchauftrag {
@@ -40,7 +42,7 @@ mod tests {
     #[test]
     fn woerter_und_preis() {
         let rec = AdRecord { title: "Gaming PC mit RTX 3080".into(), description: "Ryzen 7 5800X, 32 GB".into(), price: Some(650.0), ..Default::default() };
-        let s = |b: &str, p: f64| Suchauftrag { begriff: b.into(), max_preis: p };
+        let s = |b: &str, p: f64| Suchauftrag { begriff: b.into(), max_preis: p, bundesweit: false };
         assert!(s("rtx 3080", 0.0).passt(&rec));
         assert!(s("3080 5800x", 700.0).passt(&rec), "Wörter aus Titel und Beschreibung, Reihenfolge egal");
         assert!(!s("rtx 3080", 600.0).passt(&rec), "zu teuer");

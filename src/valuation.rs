@@ -346,6 +346,9 @@ pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, travel_cos
     if f.multi {
         notes.push("Mehrere Geräte".into());
     }
+    if let Some(z) = &f.zubehoer {
+        notes.push(format!("Nur Zubehör: {z}"));
+    }
     // "ohne Netzteil" und "Speicher nicht angegeben" zusammen als eine Meldung
     let mut missing: Vec<Category> = f.absent.clone();
     if f.complete_pc && !f.integrated {
@@ -381,7 +384,7 @@ pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, travel_cos
     let komplett = art(e) == Art::KomplettPc;
     let core = |origins: &[Origin]| v.parts.iter().any(|p| origins.contains(&p.origin) && (!komplett || matches!(p.category, Category::Cpu | Category::Gpu)) && p.value.is_some());
     let (core_listed, core_any) = (core(&[Origin::Listed]), core(&[Origin::Listed, Origin::Estimated]));
-    let blocked = f.wanted || f.trade || f.defect || f.integrated || f.multi;
+    let blocked = f.wanted || f.trade || f.defect || f.integrated || f.multi || f.zubehoer.is_some();
     let (min_savings, min_ratio) = if komplett { (deal.min_savings_eur, deal.min_ratio) } else { (deal.teile_min_savings_eur, deal.teile_min_ratio) };
     let meets = |total: f64, p: f64| total - p >= min_savings && (p == 0.0 || total / p >= min_ratio);
     if let (Some(p), Some(pw), false) = (price, v.price_worst, blocked) {

@@ -70,14 +70,16 @@ letzten 14 Tage bleiben.
 
 **Einzelteile und Bundles**: Neben PCs durchsucht PC-Check auch „PC-Zubehör & Software“ im Umkreis. Geöffnet werden nur Anzeigen,
 deren Titel eine CPU, Grafikkarte, ein Mainboard, RAM, eine SSD oder ein Bundle/Aufrüstkit nennt, Drucker, Monitore und Zubehör bleiben
-draußen. Einzelteile und Bundles haben eigene Deal-Schwellen (Standard 40 € Ersparnis und Faktor 1,3), weil ein RAM-Kit selten 100 €
+draußen, ebenso Leerkartons und Teile von Teilen wie ein einzelner Grafikkarten-Kühler (mit „mit“ oder „inkl.“ davor gehört er zum Teil). Einzelteile und Bundles haben eigene Deal-Schwellen (Standard 40 € Ersparnis und Faktor 1,3), weil ein RAM-Kit selten 100 €
 spart, und jedes Teil mit Marktwert zählt, nicht nur CPU oder Grafikkarte. Bei „Versand möglich“ zählen die Versandkosten (Standard
 6,50 €) statt der Fahrt, wenn sie günstiger sind. In der Liste stehen „Einzelteil“, „Bundle“ und „Versand“, unvollständige PCs tragen etwa „ohne GPU“, Anzeigen mit Originalverpackung, Rechnung oder Restgarantie grün „OVP ·
 Rechnung · Garantie“ (verneinte Angaben wie „ohne OVP“ zählen nicht). Wird so ein Einzelteil gekauft, steht das gleich als Zustand
 im Bestand und damit im Inserat, der Filter „Einzelteile
 und Bundles“ zeigt nur diese. Abschalten lässt sich die Suche unter Einstellungen → Suche.
 
-**Suchaufträge**: Unter Einstellungen → Suchaufträge stehen gesuchte Teile mit Höchstpreis, etwa „RTX 3080“ bis 500 €. Neue
+**Suchaufträge**: Unter Einstellungen → Suchaufträge stehen gesuchte Teile mit Höchstpreis, etwa „RTX 3080“ bis 500 €. Mit
+„bundesweit mit Versand“ sucht PC-Check zusätzlich in ganz Deutschland nach dem Begriff, nur Anzeigen mit Versand: Einzelteile werden
+meist verschickt, der Umkreis spielt dann keine Rolle. Neue
 Anzeigen, in denen alle Wörter vorkommen und die nicht mehr kosten, kommen als Meldung über Windows und Telegram, mit Ruhezeit und
 Ausschlusswörtern wie bei Deals. Der Filter „Suchaufträge“ zeigt alle Treffer.
 

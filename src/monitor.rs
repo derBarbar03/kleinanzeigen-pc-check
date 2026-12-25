@@ -336,6 +336,9 @@ impl State {
         if self.settings.teile_suchen && !self.stop_requested() {
             new_total += self.scan_teile(&mut changed)?;
         }
+        if !self.stop_requested() {
+            new_total += self.scan_versand()?;
+        }
         if full && !self.stop_requested() {
             let now = now_ts();
             let mut gone = 0;
@@ -429,6 +432,40 @@ impl State {
         }
         if neu > 0 {
             self.log(format!("{neu} neue Einzelteile und Bundles"));
+        }
+        Ok(neu)
+    }
+
+    /// Suchaufträge mit "bundesweit mit Versand": je Auftrag die neueste Seite der bundesweiten Suche. Treffer kommen in die
+    /// Warteschlange wie Teile aus dem Umkreis und werden bei passendem Preis gemeldet.
+    fn scan_versand(&mut self) -> Result<usize, FetchError> {
+        let auftraege: Vec<crate::suchauftrag::Suchauftrag> = self.settings.suchauftraege.iter().filter(|s| s.bundesweit && !s.begriff.trim().is_empty()).cloned().collect();
+        let mut neu = 0;
+        for s in auftraege {
+            self.poll_commands();
+            if self.stop_requested() {
+                break;
+            }
+            self.status(format!("Bundesweit mit Versand · {}", s.begriff.trim()));
+            let items = kleinanzeigen::parse_search_results(&self.fetcher.get(&kleinanzeigen::versand_suche_url(&s.begriff))?);
+            let now = now_ts();
+            for it in items {
+                if let Some(a) = self.store.get_mut(&it.id) {
+                    a.last_seen = now;
+                    continue;
+                }
+                // Preis aus der Liste reicht zum Vorsortieren: zu teuer heißt gar nicht erst öffnen
+                let preis = kleinanzeigen::parse_price(&it.price_text).0;
+                let zu_teuer = s.max_preis > 0.0 && preis.is_some_and(|p| p > s.max_preis);
+                if zu_teuer || !teil_im_titel(&it.title) || self.store.queue.iter().any(|q| q.id == it.id) {
+                    continue;
+                }
+                self.store.queue.push(AdSummary { snippet: String::new(), teil: true, versand: true, ..it });
+                neu += 1;
+            }
+        }
+        if neu > 0 {
+            self.log(format!("{neu} neue Anzeigen aus bundesweiten Suchaufträgen"));
         }
         Ok(neu)
     }
@@ -927,7 +964,7 @@ pub fn spawn(settings: Settings, dir: PathBuf, market: Arc<MarketService>, fetch
 /// Nennt der Titel ein Teil, das sich lohnt (CPU, Grafikkarte, Mainboard, RAM, Speicher) oder ein Bundle? Gesuche nicht.
 pub fn teil_im_titel(titel: &str) -> bool {
     let e = extract(titel, "");
-    !e.flags.wanted && (e.flags.bundle || e.parts.iter().any(|p| matches!(p.category, Category::Cpu | Category::Gpu | Category::Mainboard | Category::Ram | Category::Storage)))
+    !e.flags.wanted && e.flags.zubehoer.is_none() && (e.flags.bundle || e.parts.iter().any(|p| matches!(p.category, Category::Cpu | Category::Gpu | Category::Mainboard | Category::Ram | Category::Storage)))
 }
 
 #[cfg(test)]

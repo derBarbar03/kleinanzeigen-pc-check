@@ -1682,6 +1682,8 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
                             .custom_formatter(|n, _| if n <= 0.0 { "egal".into() } else { format!("{n:.0} €") })
                             .custom_parser(|t| if t.trim() == "egal" { Some(0.0) } else { t.trim().trim_end_matches('€').trim().replace(',', ".").parse().ok() }),
                     );
+                    ui.checkbox(&mut a.bundesweit, "bundesweit mit Versand")
+                        .on_hover_text("Zusätzlich ganz Deutschland durchsuchen, nur Anzeigen mit Versand. Einzelteile werden meist verschickt");
                     if ui.small_button("×").clicked() {
                         weg = Some(i);
                     }

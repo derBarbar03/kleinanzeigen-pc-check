@@ -179,6 +179,8 @@ pub struct Flags {
     pub bundle: bool,
     pub integrated: bool,
     pub integrated_reason: Option<String>,
+    /// Nur Zubehör zu einem Teil, etwa Leerkarton oder Kühler einer Grafikkarte: Der Titel nennt das Modell, verkauft wird es nicht
+    pub zubehoer: Option<String>,
     pub multi: bool,
     pub igpu: bool,
     pub pc_title: bool,

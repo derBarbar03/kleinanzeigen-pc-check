@@ -230,3 +230,16 @@ fn ovp_rechnung_garantie() {
         assert!(!ohne.flags.extras.iter().any(|v| v == x), "{x} verneint: {:?}", ohne.flags.extras);
     }
 }
+
+#[test]
+fn nur_zubehoer_erkennen() {
+    let z = |t: &str| extract(t, "").flags.zubehoer;
+    assert_eq!(z("LEERKARTON – MSI GeForce RTX 3080 Ventus 3X Plus OC OVP").as_deref(), Some("Leerkarton"));
+    assert_eq!(z("EVGA GeForce RTX 3080 FTW3 Kühler inkl. Backplate").as_deref(), Some("Kühler"));
+    assert_eq!(z("Nur OVP für RTX 4070"), Some("nur Verpackung".to_string()));
+    // Teil mit Zubehör bleibt ein Teil
+    assert_eq!(z("EVGA RTX 3080 FTW3 Ultra mit Watercool Heatkiller Block"), None);
+    assert_eq!(z("Ryzen 7 5800X3D + Kühler"), None);
+    assert_eq!(z("Gigabyte GeForce RTX 3080 Gaming OC"), None);
+    assert_eq!(z("Nvidia GeForce RTX 3080 Ti Founders Edition 12GB inkl. OVP"), None);
+}
