@@ -418,6 +418,35 @@ impl Bestand {
         !anzeige_id.is_empty() && self.kaeufe.iter().any(|k| k.anzeige_id == anzeige_id)
     }
 
+    /// Kauf eines einzelnen Teils von Hand, etwa aus der Seite Teilepreise: Name, Kategorie, Kaufpreis und Marktwert.
+    #[allow(clippy::too_many_arguments)]
+    pub fn teil_kaufen(
+        &mut self,
+        name: &str,
+        kategorie: Option<Category>,
+        preis: f64,
+        marktwert: Option<f64>,
+        quelle: &str,
+        link: Option<String>,
+        ka_link: Option<String>,
+        jetzt: i64,
+    ) -> u64 {
+        let teil = Teil {
+            id: self.neue_id(),
+            kategorie,
+            name: name.to_string(),
+            schaetzung: marktwert,
+            wert_kauf: marktwert,
+            quelle: quelle.to_string(),
+            link,
+            ka_link,
+            ..Default::default()
+        };
+        let id = self.neue_id();
+        self.kaeufe.push(Kauf { id, titel: name.to_string(), datum: jetzt, preis, teile: vec![teil], ..Default::default() });
+        id
+    }
+
     /// Kauf aus einer Anzeige: Preis, Fahrtkosten und alle erkannten Teile mit ihrem Marktwert.
     /// Geschätzte Teile (nicht genau genannt) kommen mit, der Name sagt es dazu.
     pub fn aus_anzeige(&mut self, a: &AdRecord, jetzt: i64) -> u64 {
@@ -885,6 +914,17 @@ pub fn csv(b: &Bestand) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn teil_von_hand_kaufen() {
+        let mut b = Bestand::default();
+        let id = b.teil_kaufen("GTX 1080", Some(Category::Gpu), 110.0, Some(140.0), "Kleinanzeigen", None, None, 1_800_000_000);
+        let k = b.kaeufe.iter().find(|k| k.id == id).unwrap();
+        assert_eq!((k.titel.as_str(), k.preis, k.teile.len()), ("GTX 1080", 110.0, 1));
+        let t = &k.teile[0];
+        assert_eq!((t.kategorie, t.schaetzung, t.wert_kauf, t.status), (Some(Category::Gpu), Some(140.0), Some(140.0), Status::Lager));
+        assert_ne!(t.id, k.id);
+    }
+
     use super::*;
     use crate::valuation::PartValue;
 

@@ -118,6 +118,111 @@ impl Sort {
     }
 }
 
+/// Was ein Klick oder Ziehen auf einen Spaltenkopf auslöst
+enum KopfAktion {
+    /// nach dieser Spalte sortieren (Spalten-Nummer)
+    Sortieren(usize),
+    /// Spalte von Position zu Position verschieben
+    Verschieben(usize, usize),
+}
+
+/// Spaltenkopf einer Tabelle: Klick sortiert, Ziehen verschiebt die Spalte. `vorher` sind die Kopfbereiche des
+/// letzten Frames, `rects` sammelt die dieses Frames.
+#[allow(clippy::too_many_arguments)]
+fn kopf_zelle(
+    ui: &mut egui::Ui,
+    tabelle: &str,
+    pos: usize,
+    spalte: usize,
+    text: &str,
+    tip: &str,
+    sort: Option<(usize, bool)>,
+    accent: Color32,
+    vorher: &[egui::Rect],
+    rects: &mut Vec<egui::Rect>,
+    aktion: &mut Option<KopfAktion>,
+) {
+    let rect = ui.max_rect();
+    rects.push(rect);
+    let resp = ui.interact(rect, egui::Id::unique(("spaltenkopf", tabelle, spalte)), egui::Sense::click_and_drag());
+    let aktiv = sort.filter(|(s, _)| *s == spalte);
+    let pfeil = match aktiv {
+        Some((_, true)) => " ▼",
+        Some((_, false)) => " ▲",
+        None => "",
+    };
+    ui.label(RichText::new(format!("{text}{pfeil}")).color(if aktiv.is_some() { accent } else { theme::TEXT_STRONG }));
+    let rechts: Vec<f32> = vorher.iter().map(|r| r.right()).collect();
+    if resp.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        if let Some(p) = ui.ctx().pointer_latest_pos() {
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique(("spaltenkopf_ziehen", tabelle))));
+            // Markierung, wo die Spalte landet: links oder rechts der Zielspalte
+            if let Some(ziel) = pc_check::ansicht::ziel_position(&rechts, p.x).filter(|z| *z != pos) {
+                let z = vorher[ziel];
+                let x = if ziel < pos { z.left() } else { z.right() };
+                painter.line_segment([egui::pos2(x, z.top()), egui::pos2(x, z.bottom() + 6.0)], egui::Stroke::new(3.0, accent));
+            }
+            painter.text(p + egui::vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(14.0), accent);
+        }
+    } else if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.drag_stopped() {
+        if let Some(ziel) = ui.ctx().pointer_latest_pos().and_then(|p| pc_check::ansicht::ziel_position(&rechts, p.x)) {
+            if ziel != pos {
+                *aktion = Some(KopfAktion::Verschieben(pos, ziel));
+            }
+        }
+    } else if resp.clicked() {
+        *aktion = Some(KopfAktion::Sortieren(spalte));
+    }
+    let hilfe = if tip.is_empty() { "Klicken sortiert, ziehen verschiebt die Spalte".to_string() } else { format!("{tip}\nKlicken sortiert, ziehen verschiebt die Spalte") };
+    resp.on_hover_text(hilfe);
+}
+
+/// Spalten der Anzeigenliste: Name und Hinweis
+const ANZEIGEN_SPALTEN: [(&str, &str); 6] = [
+    ("Anzeige", ""),
+    ("Preis", ""),
+    ("Worst Case", "Genannte Teile mit Marktpreis"),
+    ("Möglich", "Worst Case plus Schätzungen"),
+    ("Differenz", "Worst Case minus Preis und Fahrt"),
+    ("Status", ""),
+];
+
+/// Anzeigen nach einer Spalte sortieren; fehlende Werte stehen immer am Ende
+fn anzeigen_sortieren(v: &mut [&AdRecord], spalte: usize, absteigend: bool) {
+    use pc_check::ansicht::zahl_vergleich;
+    let rang = |a: &AdRecord| {
+        if a.gone_since.is_some() {
+            -1.0
+        } else if a.valuation.is_deal {
+            2.0
+        } else if a.valuation.possible_deal {
+            1.0
+        } else {
+            0.0
+        }
+    };
+    let worst = |a: &AdRecord| (a.valuation.worst > 0.0).then_some(a.valuation.worst);
+    v.sort_by(|a, b| match spalte {
+        0 => {
+            let (x, y) = (a.title.to_lowercase(), b.title.to_lowercase());
+            if absteigend {
+                y.cmp(&x)
+            } else {
+                x.cmp(&y)
+            }
+        }
+        1 => zahl_vergleich(a.price, b.price, absteigend),
+        2 => zahl_vergleich(worst(a), worst(b), absteigend),
+        3 => zahl_vergleich((a.valuation.possible > 0.0).then_some(a.valuation.possible), (b.valuation.possible > 0.0).then_some(b.valuation.possible), absteigend),
+        4 => zahl_vergleich(a.valuation.diff.filter(|_| worst(a).is_some()), b.valuation.diff.filter(|_| worst(b).is_some()), absteigend),
+        _ => zahl_vergleich(Some(rang(a)), Some(rang(b)), absteigend).then(zahl_vergleich(a.valuation.diff, b.valuation.diff, true)),
+    });
+}
+
 fn basis_name(b: PriceBasis) -> &'static str {
     match b {
         PriceBasis::EbayFirst => "eBay bevorzugt",
@@ -193,7 +298,14 @@ struct App {
     preise_stand: Option<Instant>,
     preise_suche: String,
     preise_kategorie: Option<pc_check::model::Category>,
-    preise_sort: usize,
+    /// Kaufpreis im Rechtsklick-Menü der Teilepreise und für welche Zeile er vorbelegt wurde
+    preise_kaufpreis: f64,
+    preise_menue: String,
+    /// Spaltenköpfe im letzten Frame, als Ziel beim Ziehen
+    preise_kopf: Vec<egui::Rect>,
+    anzeigen_kopf: Vec<egui::Rect>,
+    /// Reihenfolge der Spalten und Sortierung, gespeichert in ansicht.json
+    ansicht: pc_check::ansicht::Ansicht,
     /// laufende Abfrage auf der Seite Teilepreise: Ergebnis als Text und gefundener Suchbegriff
     preise_rx: Option<Receiver<(String, Option<String>)>>,
 }
@@ -201,6 +313,7 @@ struct App {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> App {
         let dir = data_dir();
+        let ansicht = pc_check::ansicht::Ansicht::laden(&dir);
         let mut settings = Settings::load(&dir);
         // Was seit dem letzten Start gefunden wurde, gilt als neu
         let neu_ab = std::mem::replace(&mut settings.letzter_start, chrono::Local::now().format("%Y-%m-%d %H:%M").to_string());
@@ -264,7 +377,11 @@ impl App {
             preise_stand: None,
             preise_suche: String::new(),
             preise_kategorie: None,
-            preise_sort: 0,
+            preise_kaufpreis: 0.0,
+            preise_menue: String::new(),
+            preise_kopf: Vec::new(),
+            anzeigen_kopf: Vec::new(),
+            ansicht,
             preise_rx: None,
         }
     }
@@ -418,6 +535,10 @@ impl App {
                 v.sort_by(|a, b| wert(b).total_cmp(&wert(a)));
             }
         }
+        // Sortierung per Spaltenkopf geht vor
+        if let Some((spalte, absteigend)) = self.ansicht.anzeigen_sort {
+            anzeigen_sortieren(&mut v, spalte, absteigend);
+        }
         v
     }
 
@@ -548,9 +669,19 @@ impl App {
                     ui.selectable_value(&mut self.teil_art, Some(c), c.name());
                 }
             });
-            egui::ComboBox::from_id_salt("sort").selected_text(self.sort.name()).show_ui(ui, |ui| {
+            // Sortiert gerade ein Spaltenkopf, zeigt die Auswahl ihn; eine Auswahl hier hebt ihn wieder auf
+            let sort_text = match self.ansicht.anzeigen_sort {
+                Some((s, ab)) => format!("{} {}", ANZEIGEN_SPALTEN.get(s).map_or("Spalte", |x| x.0), if ab { "▼" } else { "▲" }),
+                None => self.sort.name().to_string(),
+            };
+            egui::ComboBox::from_id_salt("sort").selected_text(sort_text).show_ui(ui, |ui| {
                 for s in Sort::ALL {
-                    ui.selectable_value(&mut self.sort, s, s.name());
+                    if ui.selectable_label(self.ansicht.anzeigen_sort.is_none() && self.sort == s, s.name()).clicked() {
+                        self.sort = s;
+                        if self.ansicht.anzeigen_sort.take().is_some() {
+                            self.ansicht.speichern(&self.dir);
+                        }
+                    }
                 }
             });
             let suche = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Suchen · Strg+F").desired_width(220.0));
@@ -598,36 +729,32 @@ impl App {
         // Hover wie im Theme als Ausblend-Verlauf statt fester Fläche
         ui.visuals_mut().table.hovered_row_fill = Some(Color32::TRANSPARENT);
         let clip = ui.clip_rect();
-        let tabelle = TableBuilder::new(ui)
-            .striped(true)
-            .resizable(true)
-            .sense(egui::Sense::click())
-            .column(Column::initial(title_w).at_least(200.0).clip(true))
-            .column(Column::initial(85.0))
-            .column(Column::initial(90.0))
-            .column(Column::initial(90.0))
-            .column(Column::initial(80.0))
-            .column(Column::remainder().at_least(120.0).clip(true));
+        // Spalten in der gespeicherten Reihenfolge: Klick auf den Kopf sortiert, Ziehen verschiebt die Spalte
+        let order = pc_check::ansicht::reihenfolge(&self.ansicht.anzeigen_spalten, ANZEIGEN_SPALTEN.len());
+        let mut tabelle = TableBuilder::new(ui).id_salt(("anzeigen", &order)).striped(true).resizable(true).sense(egui::Sense::click());
+        for (i, &s) in order.iter().enumerate() {
+            let (breite, mindest) = match s {
+                0 => (title_w, 200.0),
+                1 => (85.0, 60.0),
+                2 | 3 => (90.0, 60.0),
+                4 => (80.0, 60.0),
+                _ => (120.0, 90.0),
+            };
+            tabelle = tabelle.column(if i + 1 == order.len() { Column::remainder().at_least(mindest).clip(true) } else { Column::initial(breite).at_least(mindest).clip(true) });
+        }
         let tabelle = match scroll_zu {
             Some(r) => tabelle.scroll_to_row(r, None),
             None => tabelle,
         };
+        let vorher = std::mem::take(&mut self.anzeigen_kopf);
+        let mut kopf_rects = Vec::new();
+        let mut kopf_aktion = None;
+        let (sort, accent) = (self.ansicht.anzeigen_sort, self.accent);
         tabelle
             .header(22.0, |mut h| {
-                for (t, tip) in [
-                    ("Anzeige", ""),
-                    ("Preis", ""),
-                    ("Worst Case", "Genannte Teile mit Marktpreis"),
-                    ("Möglich", "Worst Case plus Schätzungen"),
-                    ("Differenz", "Worst Case minus Preis und Fahrt"),
-                    ("Status", ""),
-                ] {
-                    h.col(|ui| {
-                        let r = ui.label(RichText::new(t).color(theme::TEXT_STRONG));
-                        if !tip.is_empty() {
-                            r.on_hover_text(tip);
-                        }
-                    });
+                for (pos, &s) in order.iter().enumerate() {
+                    let (t, tip) = ANZEIGEN_SPALTEN[s];
+                    h.col(|ui| kopf_zelle(ui, "anzeigen", pos, s, t, tip, sort, accent, &vorher, &mut kopf_rects, &mut kopf_aktion));
                 }
             })
             .body(|body| {
@@ -635,91 +762,97 @@ impl App {
                     let a = &rows[row.index()];
                     let v = &a.valuation;
                     row.set_selected(self.selected.as_deref() == Some(a.id.as_str()));
-                    // Platz für den Hover-Verlauf unter dem Zeileninhalt reservieren
                     let mut fade_slot = None;
-                    row.col(|ui| {
-                        fade_slot = Some((ui.painter().with_clip_rect(clip), ui.painter().add(egui::Shape::Noop)));
-                        ui.vertical(|ui| {
-                            let titel = if a.starred { format!("★ {}", a.title) } else { a.title.clone() };
-                            let t = RichText::new(titel).strong();
-                            ui.label(if a.gone_since.is_some() {
-                                t.color(theme::TEXT_MUTED)
-                            } else if v.is_deal {
-                                t.color(GREEN)
-                            } else if v.possible_deal {
-                                t.color(BLUE)
-                            } else {
-                                t
-                            });
-                            let mut zeile = format!("{} · {}", a.location, a.posted);
-                            if let Some(alt) = preis_vorher(a) {
-                                zeile.push_str(&format!(" · vorher {alt:.0} €"));
+                    for (pos, &s) in order.iter().enumerate() {
+                        row.col(|ui| {
+                            // Platz für den Hover-Verlauf unter dem Zeileninhalt reservieren, in der ersten Spalte
+                            if pos == 0 {
+                                fade_slot = Some((ui.painter().with_clip_rect(clip), ui.painter().add(egui::Shape::Noop)));
                             }
-                            // Anfang der eigenen Notiz, etwa "Samstag anrufen", vorn in Gelb
-                            let notiz = a.note.split_whitespace().collect::<Vec<_>>().join(" ");
-                            let notiz = (!notiz.is_empty()).then(|| {
-                                let kurz: String = notiz.chars().take(24).collect();
-                                if notiz.chars().count() > 24 { format!("{kurz} …") } else { kurz }
-                            });
-                            ui.horizontal(|ui| {
-                                if self.ist_neu(a) {
-                                    ui.label(RichText::new("Neu").small().color(self.accent));
+                            match s {
+                                0 => {
+                                    ui.vertical(|ui| {
+                                        let titel = if a.starred { format!("★ {}", a.title) } else { a.title.clone() };
+                                        let t = RichText::new(titel).strong();
+                                        ui.label(if a.gone_since.is_some() {
+                                            t.color(theme::TEXT_MUTED)
+                                        } else if v.is_deal {
+                                            t.color(GREEN)
+                                        } else if v.possible_deal {
+                                            t.color(BLUE)
+                                        } else {
+                                            t
+                                        });
+                                        let mut zeile = format!("{} · {}", a.location, a.posted);
+                                        if let Some(alt) = preis_vorher(a) {
+                                            zeile.push_str(&format!(" · vorher {alt:.0} €"));
+                                        }
+                                        // Anfang der eigenen Notiz, etwa "Samstag anrufen", vorn in Gelb
+                                        let notiz = a.note.split_whitespace().collect::<Vec<_>>().join(" ");
+                                        let notiz = (!notiz.is_empty()).then(|| {
+                                            let kurz: String = notiz.chars().take(24).collect();
+                                            if notiz.chars().count() > 24 { format!("{kurz} …") } else { kurz }
+                                        });
+                                        ui.horizontal(|ui| {
+                                            if self.ist_neu(a) {
+                                                ui.label(RichText::new("Neu").small().color(self.accent));
+                                            }
+                                            if im_bestand.contains(a.id.as_str()) {
+                                                ui.label(RichText::new("Bestand").small().color(GREEN));
+                                            }
+                                            // Einzelteil oder Bundle, Versand: wichtig für Teilehändler
+                                            let art = art(&a.extraction);
+                                            if matches!(art, Art::Einzelteil | Art::Bundle) {
+                                                ui.label(RichText::new(art.name()).small().color(BLUE));
+                                            } else if art == Art::KomplettPc && !a.valuation.missing.is_empty() {
+                                                // Unvollständiger PC, etwa ohne Grafikkarte: oft gut zum Ausschlachten
+                                                let fehlt: Vec<&str> = a.valuation.missing.iter().map(|c| c.short()).collect();
+                                                ui.label(RichText::new(format!("ohne {}", fehlt.join(", "))).small().color(BLUE));
+                                            }
+                                            if a.versand {
+                                                ui.label(RichText::new("Versand").small().color(theme::TEXT_MUTED)).on_hover_text("Versand möglich: zählt Versandkosten statt Fahrt, wenn günstiger");
+                                            }
+                                            if a.valuation.verdaechtig {
+                                                ui.label(RichText::new("Vorsicht").small().color(theme::YELLOW))
+                                                    .on_hover_text("Verdächtig günstig, unter einem Drittel des Marktwerts: oft Betrug, Defekt oder Tausch. Beschreibung genau lesen, nur bei Abholung bar zahlen");
+                                            }
+                                            // OVP, Rechnung, Restgarantie: mehr Wert beim Weiterverkauf
+                                            let belege: Vec<&str> = a.extraction.flags.extras.iter().map(String::as_str).filter(|x| matches!(*x, "OVP" | "Rechnung" | "Garantie")).collect();
+                                            if !belege.is_empty() {
+                                                ui.label(RichText::new(belege.join(" · ")).small().color(GREEN)).on_hover_text("Steigert den Wiederverkaufswert");
+                                            }
+                                            if let Some(n) = &notiz {
+                                                ui.label(RichText::new(n).small().color(theme::YELLOW)).on_hover_text(&a.note);
+                                            }
+                                            ui.label(RichText::new(zeile).small().weak());
+                                        });
+                                    });
                                 }
-                                if im_bestand.contains(a.id.as_str()) {
-                                    ui.label(RichText::new("Bestand").small().color(GREEN));
+                                1 => {
+                                    ui.label(price_text(a));
                                 }
-                                // Einzelteil oder Bundle, Versand: wichtig für Teilehändler
-                                let art = art(&a.extraction);
-                                if matches!(art, Art::Einzelteil | Art::Bundle) {
-                                    ui.label(RichText::new(art.name()).small().color(BLUE));
-                                } else if art == Art::KomplettPc && !a.valuation.missing.is_empty() {
-                                    // Unvollständiger PC, etwa ohne Grafikkarte: oft gut zum Ausschlachten
-                                    let fehlt: Vec<&str> = a.valuation.missing.iter().map(|c| c.short()).collect();
-                                    ui.label(RichText::new(format!("ohne {}", fehlt.join(", "))).small().color(BLUE));
+                                2 => {
+                                    if v.worst > 0.0 {
+                                        let lower = v.parts.iter().any(|p| p.origin == Origin::Listed && p.value.is_none());
+                                        ui.label(RichText::new(format!("{}{}", if lower { "≥ " } else { "" }, eur(v.worst))).strong());
+                                    } else {
+                                        ui.label(RichText::new("–").weak());
+                                    }
                                 }
-                                if a.versand {
-                                    ui.label(RichText::new("Versand").small().color(theme::TEXT_MUTED)).on_hover_text("Versand möglich: zählt Versandkosten statt Fahrt, wenn günstiger");
+                                3 => {
+                                    if v.possible > v.worst {
+                                        ui.label(RichText::new(eur(v.possible)).color(BLUE));
+                                    }
                                 }
-                                if a.valuation.verdaechtig {
-                                    ui.label(RichText::new("Vorsicht").small().color(theme::YELLOW))
-                                        .on_hover_text("Verdächtig günstig, unter einem Drittel des Marktwerts: oft Betrug, Defekt oder Tausch. Beschreibung genau lesen, nur bei Abholung bar zahlen");
+                                4 => {
+                                    if let (Some(d), true) = (v.diff, v.worst > 0.0) {
+                                        ui.label(RichText::new(signed_eur(d)).color(if d >= 0.0 { GREEN } else { RED }));
+                                    }
                                 }
-                                // OVP, Rechnung, Restgarantie: mehr Wert beim Weiterverkauf
-                                let belege: Vec<&str> = a.extraction.flags.extras.iter().map(String::as_str).filter(|x| matches!(*x, "OVP" | "Rechnung" | "Garantie")).collect();
-                                if !belege.is_empty() {
-                                    ui.label(RichText::new(belege.join(" · ")).small().color(GREEN)).on_hover_text("Steigert den Wiederverkaufswert");
-                                }
-                                if let Some(n) = &notiz {
-                                    ui.label(RichText::new(n).small().color(theme::YELLOW)).on_hover_text(&a.note);
-                                }
-                                ui.label(RichText::new(zeile).small().weak());
-                            });
+                                _ => status_label(ui, a),
+                            }
                         });
-                    });
-                    row.col(|ui| {
-                        ui.label(price_text(a));
-                    });
-                    row.col(|ui| {
-                        if v.worst > 0.0 {
-                            let lower = v.parts.iter().any(|p| p.origin == Origin::Listed && p.value.is_none());
-                            ui.label(RichText::new(format!("{}{}", if lower { "≥ " } else { "" }, eur(v.worst))).strong());
-                        } else {
-                            ui.label(RichText::new("–").weak());
-                        }
-                    });
-                    row.col(|ui| {
-                        if v.possible > v.worst {
-                            ui.label(RichText::new(eur(v.possible)).color(BLUE));
-                        }
-                    });
-                    row.col(|ui| {
-                        if let (Some(d), true) = (v.diff, v.worst > 0.0) {
-                            ui.label(RichText::new(signed_eur(d)).color(if d >= 0.0 { GREEN } else { RED }));
-                        }
-                    });
-                    row.col(|ui| {
-                        status_label(ui, a);
-                    });
+                    }
                     let resp = row.response();
                     if let (Some((painter, idx)), true) = (fade_slot, resp.hovered()) {
                         painter.set(idx, theme::fade_mesh(resp.rect, theme::SURFACE));
@@ -759,6 +892,20 @@ impl App {
                     });
                 });
             });
+        self.anzeigen_kopf = kopf_rects;
+        match kopf_aktion {
+            Some(KopfAktion::Sortieren(s)) => {
+                self.ansicht.anzeigen_sort = Some(pc_check::ansicht::sort_klick(self.ansicht.anzeigen_sort, s, s >= 2));
+                self.ansicht.speichern(&self.dir);
+            }
+            Some(KopfAktion::Verschieben(von, nach)) => {
+                let mut o = order.clone();
+                pc_check::ansicht::verschieben(&mut o, von, nach);
+                self.ansicht.anzeigen_spalten = o;
+                self.ansicht.speichern(&self.dir);
+            }
+            None => {}
+        }
         if let Some((id, starred, hidden)) = markiert {
             self.send(Cmd::Mark { id, starred, hidden, note: None });
         }
@@ -1329,11 +1476,12 @@ impl App {
         }
     }
 
-    /// Seite Teilepreise: alle abgefragten Teile mit Marktwert, durchsuchbar, fehlende per "Abfragen"
+    /// Seite Teilepreise: alle abgefragten Teile mit Marktwert, durchsuchbar, fehlende per "Abfragen".
+    /// Klick auf einen Spaltenkopf sortiert, Ziehen verschiebt die Spalte, Rechtsklick legt ein Teil in den Bestand.
     fn preise_tab(&mut self, ui: &mut egui::Ui) {
+        use pc_check::ansicht::{reihenfolge, sort_klick, verschieben};
         use pc_check::model::Category;
-        use pc_check::teilepreise::{self as tp, Zeile};
-        const SORT: [&str; 4] = ["Name", "Marktwert", "Zuletzt abgefragt", "Meiste Treffer"];
+        use pc_check::teilepreise::{self as tp, Zeile, SPALTEN};
         if self.preise_stand.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
             self.preise = tp::zeilen(&self.market);
             self.preise_stand = Some(Instant::now());
@@ -1353,11 +1501,6 @@ impl App {
                     ui.selectable_value(&mut self.preise_kategorie, Some(c), c.name());
                 }
             });
-            egui::ComboBox::from_id_salt("preise_sort").selected_text(SORT[self.preise_sort]).show_ui(ui, |ui| {
-                for (i, s) in SORT.iter().enumerate() {
-                    ui.selectable_value(&mut self.preise_sort, i, *s);
-                }
-            });
             if ui
                 .add_enabled(!laeuft && !self.preise_suche.trim().is_empty(), egui::Button::new("Abfragen"))
                 .on_hover_text("Preise für den Suchbegriff holen: aus dem Speicher, wenn aktuell, sonst frisch von Kleinanzeigen, eBay und den Neupreis-Quellen. Enter geht auch")
@@ -1370,19 +1513,14 @@ impl App {
                 ui.label(RichText::new("Wird abgefragt …").small().color(theme::TEXT_MUTED));
             }
         });
+        let sort = self.ansicht.preise_sort.unwrap_or((0, false));
         let mut rows: Vec<&Zeile> =
             self.preise.iter().filter(|z| self.preise_kategorie.is_none_or(|c| z.kategorie == Some(c)) && tp::passt(z, &self.preise_suche)).collect();
-        let treffer = |z: &Zeile| z.ka.as_ref().map_or(0, |s| s.n) + z.ebay.as_ref().map_or(0, |s| s.n);
-        match self.preise_sort {
-            1 => rows.sort_by(|a, b| b.wert.unwrap_or(-1.0).total_cmp(&a.wert.unwrap_or(-1.0))),
-            2 => rows.sort_by_key(|z| std::cmp::Reverse(z.stand)),
-            3 => rows.sort_by_key(|z| std::cmp::Reverse(treffer(z))),
-            _ => rows.sort_by_key(|z| z.name.to_lowercase()),
-        }
+        tp::sortieren(&mut rows, sort.0, sort.1);
         ui.add_space(4.0);
         ui.label(
             RichText::new(format!(
-                "{} von {} Teilen · Marktwert: Median der passenden Angebote oder Verkäufe ohne Ausreißer, der Wert, mit dem PC-Check rechnet",
+                "{} von {} Teilen · Marktwert: Median der passenden Angebote oder Verkäufe ohne Ausreißer · Spaltenkopf klicken sortiert, ziehen verschiebt",
                 rows.len(),
                 self.preise.len()
             ))
@@ -1409,86 +1547,108 @@ impl App {
                 }
                 None => ("–".to_string(), "Keine passenden Treffer".to_string()),
             };
+            const TIPS: [&str; 8] = [
+                "",
+                "",
+                "Wert, mit dem PC-Check rechnet, und seine Quelle",
+                "Angebote bundesweit: Median · Anzahl",
+                "Verkaufte Artikel, oder Angebote über die eBay-API: Median · Anzahl",
+                "Von PC-Check beobachtete, vermutlich verkaufte Kleinanzeigen: Median · Anzahl",
+                "Günstigster Neupreis bei Geizhals oder Amazon",
+                "",
+            ];
+            let order = reihenfolge(&self.ansicht.preise_spalten, SPALTEN.len());
             let mut neu_abfragen: Option<String> = None;
-            TableBuilder::new(ui)
-                .striped(true)
-                .resizable(true)
-                .sense(egui::Sense::click())
-                .column(Column::initial(190.0).at_least(120.0).clip(true))
-                .column(Column::initial(110.0).clip(true))
-                .column(Column::initial(150.0).clip(true))
-                .column(Column::initial(120.0))
-                .column(Column::initial(120.0))
-                .column(Column::initial(110.0))
-                .column(Column::initial(80.0))
-                .column(Column::remainder().at_least(80.0))
+            let mut in_bestand: Option<(Zeile, f64)> = None;
+            let mut kaufpreis = self.preise_kaufpreis;
+            let mut menue_fuer = self.preise_menue.clone();
+            let vorher = std::mem::take(&mut self.preise_kopf);
+            let mut kopf_rects = Vec::new();
+            let mut kopf_aktion = None;
+            let accent = self.accent;
+            // Text nicht markierbar, sonst schluckt die Textauswahl das Ziehen der Spaltenköpfe
+            ui.style_mut().interaction.selectable_labels = false;
+            let mut tabelle = TableBuilder::new(ui).id_salt(("teilepreise", &order)).striped(true).resizable(true).sense(egui::Sense::click());
+            for (i, &s) in order.iter().enumerate() {
+                let breite = [190.0, 110.0, 150.0, 120.0, 120.0, 110.0, 80.0, 90.0][s];
+                tabelle = tabelle.column(if i + 1 == order.len() { Column::remainder().at_least(80.0).clip(true) } else { Column::initial(breite).at_least(60.0).clip(true) });
+            }
+            tabelle
                 .header(22.0, |mut h| {
-                    for (t, tip) in [
-                        ("Teil", ""),
-                        ("Kategorie", ""),
-                        ("Marktwert", "Wert, mit dem PC-Check rechnet, und seine Quelle"),
-                        ("Kleinanzeigen", "Angebote bundesweit: Median · Anzahl"),
-                        ("eBay", "Verkaufte Artikel, oder Angebote über die eBay-API: Median · Anzahl"),
-                        ("Verkauft", "Von PC-Check beobachtete, vermutlich verkaufte Kleinanzeigen: Median · Anzahl"),
-                        ("Neu ab", "Günstigster Neupreis bei Geizhals oder Amazon"),
-                        ("Stand", ""),
-                    ] {
-                        h.col(|ui| {
-                            let r = ui.label(RichText::new(t).color(theme::TEXT_STRONG));
-                            if !tip.is_empty() {
-                                r.on_hover_text(tip);
-                            }
-                        });
+                    for (pos, &s) in order.iter().enumerate() {
+                        h.col(|ui| kopf_zelle(ui, "teilepreise", pos, s, SPALTEN[s], TIPS[s], Some(sort), accent, &vorher, &mut kopf_rects, &mut kopf_aktion));
                     }
                 })
                 .body(|body| {
                     body.rows(24.0, rows.len(), |mut row| {
                         let z = rows[row.index()];
-                        row.col(|ui| {
-                            ui.label(RichText::new(&z.name).color(theme::TEXT_STRONG));
-                        });
-                        row.col(|ui| {
-                            ui.label(RichText::new(z.kategorie.map(|c| c.name()).unwrap_or("–")).color(theme::TEXT_MUTED));
-                        });
-                        row.col(|ui| match z.wert {
-                            Some(w) => {
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(euro(w)).color(theme::TEXT_STRONG));
-                                    ui.label(RichText::new(&z.quelle).small().color(theme::TEXT_MUTED));
-                                })
-                                .response
-                                .on_hover_text(format!("Quelle: {}", z.quelle));
-                            }
-                            None => {
-                                ui.label(RichText::new("Keine Daten").color(theme::TEXT_MUTED));
-                            }
-                        });
-                        let (t, tip) = stats(&z.ka, "Angebote");
-                        row.col(|ui| {
-                            ui.label(t).on_hover_text(tip);
-                        });
-                        let (t, tip) = stats(&z.ebay, if z.ebay_api { "Angebote über die API" } else { "Verkäufe" });
-                        row.col(|ui| {
-                            ui.label(t).on_hover_text(tip);
-                        });
-                        let (t, tip) = stats(&z.kv, "beobachtet");
-                        row.col(|ui| {
-                            ui.label(t).on_hover_text(tip);
-                        });
-                        row.col(|ui| {
-                            ui.label(z.neu.map(euro).unwrap_or_else(|| "–".into()));
-                        });
-                        row.col(|ui| {
-                            let stand = chrono::DateTime::from_timestamp(z.stand, 0).map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y").to_string()).unwrap_or_default();
-                            ui.label(RichText::new(stand).color(theme::TEXT_MUTED));
-                        });
+                        for &s in &order {
+                            row.col(|ui| match s {
+                                0 => {
+                                    ui.label(RichText::new(&z.name).color(theme::TEXT_STRONG));
+                                }
+                                1 => {
+                                    ui.label(RichText::new(z.kategorie.map(|c| c.name()).unwrap_or("–")).color(theme::TEXT_MUTED));
+                                }
+                                2 => match z.wert {
+                                    Some(w) => {
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new(euro(w)).color(theme::TEXT_STRONG));
+                                            ui.label(RichText::new(&z.quelle).small().color(theme::TEXT_MUTED));
+                                        })
+                                        .response
+                                        .on_hover_text(format!("Quelle: {}", z.quelle));
+                                    }
+                                    None => {
+                                        ui.label(RichText::new("Keine Daten").color(theme::TEXT_MUTED));
+                                    }
+                                },
+                                3 => {
+                                    let (t, tip) = stats(&z.ka, "Angebote");
+                                    ui.label(t).on_hover_text(tip);
+                                }
+                                4 => {
+                                    let (t, tip) = stats(&z.ebay, if z.ebay_api { "Angebote über die API" } else { "Verkäufe" });
+                                    ui.label(t).on_hover_text(tip);
+                                }
+                                5 => {
+                                    let (t, tip) = stats(&z.kv, "beobachtet");
+                                    ui.label(t).on_hover_text(tip);
+                                }
+                                6 => {
+                                    ui.label(z.neu.map(euro).unwrap_or_else(|| "–".into()));
+                                }
+                                _ => {
+                                    let stand = chrono::DateTime::from_timestamp(z.stand, 0)
+                                        .map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y").to_string())
+                                        .unwrap_or_default();
+                                    ui.label(RichText::new(stand).color(theme::TEXT_MUTED));
+                                }
+                            });
+                        }
                         let resp = row.response();
-                        resp.context_menu(|ui| {
+                        // Bleibt offen, wenn man ins Preisfeld klickt; die Knöpfe schließen das Menü selbst
+                        egui::Popup::context_menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                            // Kaufpreis beim Öffnen für diese Zeile mit dem Marktwert vorbelegen
+                            if menue_fuer != z.key {
+                                menue_fuer = z.key.clone();
+                                kaufpreis = z.wert.unwrap_or(0.0).round();
+                            }
+                            ui.label(RichText::new(format!("{} in den Bestand", z.name)).color(theme::TEXT_STRONG));
+                            ui.horizontal(|ui| {
+                                ui.label("Kaufpreis");
+                                ui.add(egui::DragValue::new(&mut kaufpreis).range(0.0..=20_000.0).speed(1.0).suffix(" €"))
+                                    .on_hover_text("Was du bezahlt hast. Vorbelegt mit dem Marktwert; klicken und tippen zum Ändern");
+                            });
+                            if ui.button("In den Bestand").clicked() {
+                                in_bestand = Some((z.clone(), kaufpreis));
+                                ui.close();
+                            }
+                            ui.separator();
                             if ui.button("Neu abfragen").clicked() {
                                 neu_abfragen = Some(z.suche.clone());
                                 ui.close();
                             }
-                            ui.separator();
                             let links = [
                                 ("Kleinanzeigen", pc_check::kleinanzeigen::market_search_url(&z.suche)),
                                 ("eBay verkauft", pc_check::ebay::sold_url(&z.suche)),
@@ -1509,6 +1669,29 @@ impl App {
                         });
                     });
                 });
+            self.preise_kopf = kopf_rects;
+            self.preise_kaufpreis = kaufpreis;
+            self.preise_menue = menue_fuer;
+            match kopf_aktion {
+                Some(KopfAktion::Sortieren(s)) => {
+                    self.ansicht.preise_sort = Some(sort_klick(Some(sort), s, tp::absteigend_zuerst(s)));
+                    self.ansicht.speichern(&self.dir);
+                }
+                Some(KopfAktion::Verschieben(von, nach)) => {
+                    let mut o = order.clone();
+                    verschieben(&mut o, von, nach);
+                    self.ansicht.preise_spalten = o;
+                    self.ansicht.speichern(&self.dir);
+                }
+                None => {}
+            }
+            if let Some((z, preis)) = in_bestand {
+                let link = Some(pc_check::ebay::sold_url(&z.suche));
+                let ka_link = Some(pc_check::kleinanzeigen::market_search_url(&z.suche));
+                self.bestand.teil_kaufen(&z.name, z.kategorie, preis, z.wert, &z.quelle, link, ka_link, chrono::Utc::now().timestamp());
+                self.bestand_speichern();
+                self.status = format!("{} für {} im Bestand", z.name, euro(preis));
+            }
             if let Some(s) = neu_abfragen {
                 abfragen = Some((s, true));
             }
@@ -1517,9 +1700,7 @@ impl App {
             let (tx, rx) = channel();
             let (m, deal, ctx) = (self.market.clone(), self.settings.deal.clone(), ui.ctx().clone());
             let anzeige = eingabe.trim().to_string();
-            let eingabe_t = eingabe.clone();
             std::thread::spawn(move || {
-                let eingabe = eingabe_t;
                 m.set_priority(true);
                 let mut ergebnis = (format!("Kein Teil erkannt in „{}“, etwa „gtx 1080“, „ryzen 5 5600x“ oder „16gb ddr4“", eingabe.trim()), None);
                 for v in tp::varianten(&eingabe) {

@@ -134,11 +134,21 @@ Kleinanzeigen-Angebote, eBay, beobachtete Verkäufe und günstigster Neupreis, j
 Marktwert ist der Median nach Entfernen von Ausreißern, also ein robuster Durchschnitt, und genau der Wert, mit dem PC-Check rechnet.
 
 - **Suchen**: „gtx 1080“, „5600x“ oder „ddr4“. Marken und „rtx“/„gtx“ dürfen fehlen oder anders lauten: „rtx 1080“ findet die
-  GTX 1080 und die GTX 1080 Ti. Dazu Filter nach Kategorie und Sortierung nach Name, Marktwert, Datum oder Trefferzahl.
+  GTX 1080 und die GTX 1080 Ti. Dazu ein Filter nach Kategorie.
+- **Sortieren**: Klick auf einen Spaltenkopf, etwa „Marktwert“, sortiert danach, ein zweiter Klick dreht die Richtung. Teile ohne
+  Wert stehen immer unten.
 - **Abfragen**: Fehlt ein Teil, holt Enter oder „Abfragen“ die Preise, aus dem Speicher oder frisch. Gibt es das Teil unter dem
   Namen nicht, versucht PC-Check die andere Schreibweise („rtx 1080“ wird „gtx 1080“).
-- **Rechtsklick** auf eine Zeile: neu abfragen, die Suche bei Kleinanzeigen, eBay, Geizhals oder Amazon öffnen, Name und Marktwert kopieren.
+- **Rechtsklick** auf eine Zeile: **in den Bestand** mit Kaufpreis (vorbelegt mit dem Marktwert, ins Feld klicken und tippen),
+  neu abfragen, die Suche bei Kleinanzeigen, eBay, Geizhals oder Amazon öffnen, Name und Marktwert kopieren.
 - **Darüberfahren** zeigt Spanne und einige der gezählten Angebote, solange die App seit der Abfrage läuft.
+
+## Spalten anordnen
+
+In der Anzeigenliste und in Teilepreise lassen sich die Spalten per Ziehen am Spaltenkopf umordnen, etwa „Preis“ ganz nach vorn.
+Eine Linie zeigt beim Ziehen, wo die Spalte landet. Ein Klick auf einen Spaltenkopf sortiert danach; in der Anzeigenliste hebt
+eine Auswahl unter „Sortierung“ das wieder auf. Reihenfolge und Sortierung stehen in `ansicht.json` im Datenordner und gelten
+auch nach einem Neustart.
 
 ## So kommen die Preise zustande
 

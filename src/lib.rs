@@ -8,6 +8,7 @@ macro_rules! re {
 }
 
 pub mod amazon;
+pub mod ansicht;
 pub mod bestand;
 pub mod ebay;
 pub mod ebay_api;

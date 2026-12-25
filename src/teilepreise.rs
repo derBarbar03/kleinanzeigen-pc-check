@@ -99,7 +99,16 @@ pub fn name_aus_key(key: &str) -> String {
         ["board", cs] => format!("{} Mainboard", cs.to_uppercase()),
         ["psu", w] => format!("Netzteil {w} W"),
         ["cooler", rest] => format!("AIO {} mm", rest.trim_start_matches("aio-")),
-        [_, modell] => modell.split('-').map(wort).collect::<Vec<_>>().join(" "),
+        // Grafikkarte mit Speichergröße: "rtx-3060@12gb" -> "RTX 3060 12GB"
+        [_, modell] => {
+            let (modell, speicher) = modell.split_once('@').unwrap_or((modell, ""));
+            let name = modell.split('-').map(wort).collect::<Vec<_>>().join(" ");
+            if speicher.is_empty() {
+                name
+            } else {
+                format!("{name} {}", speicher.to_uppercase())
+            }
+        }
         _ => key.to_string(),
     }
 }
@@ -124,9 +133,36 @@ fn wort(w: &str) -> String {
 /// Suchbegriff aus dem Schlüssel, für Einträge aus älteren Versionen ohne gespeicherten Suchbegriff
 pub fn suche_aus_key(key: &str) -> String {
     match key.split_once(':') {
-        Some(("nvidia" | "amd" | "intel", modell)) => modell.replace('-', " "),
+        Some(("nvidia" | "amd" | "intel", modell)) => modell.split('@').next().unwrap_or(modell).replace('-', " "),
         _ => name_aus_key(key).to_lowercase(),
     }
+}
+
+/// Spalten der Tabelle, in der Standardreihenfolge
+pub const SPALTEN: [&str; 8] = ["Teil", "Kategorie", "Marktwert", "Kleinanzeigen", "eBay", "Verkauft", "Neu ab", "Stand"];
+
+/// Zahlen-Spalten sortieren zuerst absteigend, Text-Spalten aufsteigend
+pub fn absteigend_zuerst(spalte: usize) -> bool {
+    spalte >= 2
+}
+
+/// Zeilen nach einer Spalte sortieren; fehlende Werte stehen immer am Ende
+pub fn sortieren(zeilen: &mut [&Zeile], spalte: usize, absteigend: bool) {
+    use crate::ansicht::zahl_vergleich;
+    let median = |s: &Option<Stats>| s.as_ref().map(|s| s.median);
+    zeilen.sort_by(|a, b| {
+        let text = |x: &str, y: &str| if absteigend { y.cmp(x) } else { x.cmp(y) };
+        match spalte {
+            0 => text(&a.name.to_lowercase(), &b.name.to_lowercase()),
+            1 => text(a.kategorie.map(|c| c.name()).unwrap_or("~"), b.kategorie.map(|c| c.name()).unwrap_or("~")).then(a.name.cmp(&b.name)),
+            2 => zahl_vergleich(a.wert, b.wert, absteigend),
+            3 => zahl_vergleich(median(&a.ka), median(&b.ka), absteigend),
+            4 => zahl_vergleich(median(&a.ebay), median(&b.ebay), absteigend),
+            5 => zahl_vergleich(median(&a.kv), median(&b.kv), absteigend),
+            6 => zahl_vergleich(a.neu, b.neu, absteigend),
+            _ => zahl_vergleich(Some(a.stand as f64), Some(b.stand as f64), absteigend),
+        }
+    });
 }
 
 /// Wörter, die in der Suche fehlen oder anders lauten dürfen: "rtx 1080" findet "GTX 1080"
@@ -179,6 +215,22 @@ mod tests {
         assert_eq!(kategorie_aus_key("intel:arc-a770"), Some(Category::Gpu));
         assert_eq!(kategorie_aus_key("intel:i7-8700k"), Some(Category::Cpu));
         assert_eq!(suche_aus_key("nvidia:gtx-1080"), "gtx 1080");
+        assert_eq!(name_aus_key("nvidia:rtx-3060@12gb"), "RTX 3060 12GB");
+        assert_eq!(suche_aus_key("nvidia:rtx-3060@12gb"), "rtx 3060");
+    }
+
+    #[test]
+    fn nach_spalten_sortieren() {
+        let z = |name: &str, wert: Option<f64>| Zeile { name: name.into(), wert, ..Default::default() };
+        let (a, b, c) = (z("GTX 1080", Some(140.0)), z("RTX 3060", Some(350.0)), z("B550 Mainboard", None));
+        let mut v = vec![&a, &b, &c];
+        sortieren(&mut v, 2, true);
+        assert_eq!(v.iter().map(|z| z.name.as_str()).collect::<Vec<_>>(), ["RTX 3060", "GTX 1080", "B550 Mainboard"]);
+        sortieren(&mut v, 2, false);
+        assert_eq!(v.iter().map(|z| z.name.as_str()).collect::<Vec<_>>(), ["GTX 1080", "RTX 3060", "B550 Mainboard"], "ohne Wert hinten");
+        sortieren(&mut v, 0, false);
+        assert_eq!(v.iter().map(|z| z.name.as_str()).collect::<Vec<_>>(), ["B550 Mainboard", "GTX 1080", "RTX 3060"]);
+        assert!(!absteigend_zuerst(0) && absteigend_zuerst(2));
     }
 
     #[test]

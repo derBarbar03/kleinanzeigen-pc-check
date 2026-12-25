@@ -29,7 +29,7 @@ pub fn data_dir() -> PathBuf {
     d
 }
 
-fn write_atomic(path: &Path, data: &[u8]) {
+pub(crate) fn write_atomic(path: &Path, data: &[u8]) {
     let tmp = path.with_extension("tmp");
     if std::fs::write(&tmp, data).is_ok() {
         let _ = std::fs::rename(&tmp, path);
