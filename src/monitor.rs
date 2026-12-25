@@ -176,6 +176,9 @@ impl State {
         rec.negotiable = vb;
         if reextract {
             rec.extraction = extract(&rec.title, &rec.description);
+            if rec.teil {
+                crate::valuation::nur_titel_teile(&mut rec.extraction);
+            }
         }
         let fahrt = rec.travel.filter(|_| self.settings.travel.enabled).map(|t| self.settings.travel.round_trip_cost(&t));
         // Mit Versand: Versandkosten statt Fahrt, wenn günstiger. Bei Einzelteilen meist der Fall

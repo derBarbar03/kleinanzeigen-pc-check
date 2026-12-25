@@ -36,6 +36,21 @@ impl Art {
     }
 }
 
+/// Für Teile-Anzeigen: nur Teilearten, die der Titel nennt. Grafikkarten-Anzeigen erwähnen oft das Testsystem
+/// ("lief mit Ryzen 5 und 32 GB RAM"), das darf nicht als mitverkauft zählen. Bundles bleiben, wie sie sind.
+pub fn nur_titel_teile(e: &mut Extraction) {
+    if e.flags.bundle {
+        return;
+    }
+    let im_titel: std::collections::HashSet<Category> = e.parts.iter().filter(|p| p.from_title).map(|p| p.category).collect();
+    if !im_titel.is_empty() {
+        e.parts.retain(|p| im_titel.contains(&p.category));
+        // Komplett-PC nur, wenn der Titel selbst danach aussieht, wie in der Erkennung
+        let c = |x: Category| im_titel.contains(&x);
+        e.flags.complete_pc = (e.flags.pc_title && (c(Category::Cpu) || c(Category::Gpu))) || (c(Category::Cpu) && (c(Category::Storage) || c(Category::Gpu)));
+    }
+}
+
 /// Komplett-PC, Bundle oder Einzelteil, aus den erkannten Teilen
 pub fn art(e: &Extraction) -> Art {
     if e.flags.complete_pc {
@@ -413,6 +428,20 @@ mod tests {
         m.settings.lock().unwrap().new_price_cap = false;
         let v = evaluate(&x, Some(100.0), false, None, &m, &DealSettings::default(), false);
         assert_eq!(v.parts.iter().find(|p| p.category == Category::Gpu).unwrap().value, Some(300.0));
+    }
+
+    #[test]
+    fn testsystem_zaehlt_nicht() {
+        let mut e = extract("ASUS RTX 3080 OC 12GB", "Lief stabil in meinem System mit Ryzen 5 5600X und 32GB DDR4. Ohne OVP.");
+        assert!(e.has(Category::Cpu), "die Erkennung sieht die CPU in der Beschreibung");
+        nur_titel_teile(&mut e);
+        assert!(e.has(Category::Gpu) && !e.has(Category::Cpu) && !e.has(Category::Ram));
+        assert_eq!(art(&e), Art::Einzelteil);
+        // Bundle im Titel: alles bleibt
+        let mut kit = extract("Aufrüstkit Bundle", "Ryzen 5 5600X, B550, 16GB DDR4");
+        let vorher = kit.parts.len();
+        nur_titel_teile(&mut kit);
+        assert_eq!(kit.parts.len(), vorher);
     }
 
     #[test]
