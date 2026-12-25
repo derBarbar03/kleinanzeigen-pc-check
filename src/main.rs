@@ -163,6 +163,8 @@ struct App {
     bestand_ansicht: bestand::Ansicht,
     /// Suche im Bestand nach Teil oder Kauf
     bestand_suche: String,
+    /// Reihenfolge der Käufe
+    bestand_sort: bestand::KaufSort,
     /// Für ein gemeinsames Inserat ausgewählte Teile, auch aus verschiedenen Käufen
     auswahl: HashSet<u64>,
     /// Kauf, dessen Entfernen noch bestätigt werden muss
@@ -227,6 +229,7 @@ impl App {
             bestand: Bestand::laden(&data_dir()),
             bestand_ansicht: bestand::Ansicht::Offen,
             bestand_suche: String::new(),
+            bestand_sort: bestand::KaufSort::Neueste,
             auswahl: HashSet::new(),
             kauf_entfernen: None,
             wert_rx: None,
@@ -726,6 +729,11 @@ impl App {
                     ui.selectable_value(&mut self.bestand_ansicht, a, a.name());
                 }
             });
+            egui::ComboBox::from_id_salt("bestand_sort").selected_text(self.bestand_sort.name()).show_ui(ui, |ui| {
+                for s in bestand::KaufSort::ALLE {
+                    ui.selectable_value(&mut self.bestand_sort, s, s.name());
+                }
+            });
             let suche = ui.add(egui::TextEdit::singleline(&mut self.bestand_suche).hint_text("Teil suchen · Strg+F").desired_width(200.0));
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
                 suche.request_focus();
@@ -787,13 +795,17 @@ impl App {
         }
         let mut frage = self.kauf_entfernen;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            for k in self.bestand.kaeufe.iter_mut().rev().filter(|k| {
-                if such.is_empty() {
+            let reihe = self.bestand_sort.reihenfolge(&self.bestand.kaeufe);
+            for i in reihe {
+                let k = &mut self.bestand.kaeufe[i];
+                let passt = if such.is_empty() {
                     ansicht.zeigt_kauf(k, jetzt)
                 } else {
                     k.teile.iter().any(|t| teil_passt(k, t)) || (k.teile.is_empty() && k.titel.to_lowercase().contains(&such))
+                };
+                if !passt {
+                    continue;
                 }
-            }) {
                 egui::Frame::new().fill(theme::CARD).stroke(egui::Stroke::new(1.0, theme::BORDER)).corner_radius(theme::RADIUS).inner_margin(12).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.push_id(k.id, |ui| {
@@ -862,6 +874,7 @@ impl App {
                             ui.end_row();
                             let mut weg = None;
                             let zeigen: Vec<bool> = k.teile.iter().map(|t| teil_passt(k, t)).collect();
+                            let kaufdatum = k.datum;
                             for (t, _) in k.teile.iter_mut().zip(zeigen).filter(|(_, z)| *z) {
                                 ui.horizontal(|ui| {
                                     if t.status.offen() {
@@ -929,6 +942,12 @@ impl App {
                                                 geaendert |= ui.selectable_value(&mut t.kanal, k, k.name()).changed();
                                             }
                                         });
+                                    }
+                                    // Liegt es lange ohne Inserat, ist das totes Kapital
+                                    if let Some(tage) = t.tage_im_lager(kaufdatum, jetzt).filter(|d| *d > 0) {
+                                        let lange = tage >= bestand::LANGE_IM_LAGER_TAGE;
+                                        let r = ui.label(RichText::new(format!("{tage} T.")).small().color(if lange { theme::YELLOW } else { theme::TEXT_MUTED }));
+                                        r.on_hover_text(if lange { format!("Seit {tage} Tagen im Lager · inserieren?") } else { format!("Seit {tage} Tagen im Lager") });
                                     }
                                     if let Some(tage) = t.tage_inseriert(jetzt) {
                                         let lange = tage >= bestand::LANGE_INSERIERT_TAGE;

@@ -59,7 +59,8 @@ das Angebot glatt gerundet. Oben steht zusätzlich, wie viel Geld noch in Käufe
 fallend gelb: dann lieber bald verkaufen. Kaufdatum und Verkaufsdatum lassen sich als TT.MM.JJJJ ändern, etwa für
 nachgetragene Verkäufe. Verkaufte Teile bekommen den Kanal (Kleinanzeigen, eBay, anderswo), die Suche über der
 Liste findet Teile und Käufe, Strg+F springt hinein. „Als CSV“ speichert den ganzen Bestand für Excel. Die Auswahl über der Liste zeigt offene Teile, nur Lager, nur inserierte, lange
-inserierte (ab 21 Tagen), verkaufte oder alles. Die Seitenleiste zählt Teile im Lager, inserierte und lange inserierte. Gespeichert wird
+inserierte (ab 21 Tagen), verkaufte oder alles. Teile im Lager zeigen, seit wie vielen Tagen sie dort liegen, ab 14 Tagen gelb als Hinweis zu
+inserieren. Die Käufe lassen sich nach neuesten, ältesten offenen oder dem höchsten erwarteten Gewinn sortieren. Die Seitenleiste zählt Teile im Lager, inserierte und lange inserierte. Gespeichert wird
 in `bestand.json` im Datenordner, vor dem ersten Speichern eines Tages liegt der alte Stand als Sicherung in `sicherung/`, die
 letzten 14 Tage bleiben.
 

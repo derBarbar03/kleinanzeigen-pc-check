@@ -93,6 +93,8 @@ pub struct Teil {
 
 /// Ab so vielen Tagen im Inserat lohnt es sich, den Preis zu senken
 pub const LANGE_INSERIERT_TAGE: i64 = 21;
+/// Ab so vielen Tagen im Lager ohne Inserat ist es Zeit zu inserieren
+pub const LANGE_IM_LAGER_TAGE: i64 = 14;
 
 impl Teil {
     /// Status setzen und dazu passend vorbelegen: Inseriert merkt sich das Datum und schlägt einen
@@ -154,10 +156,48 @@ impl Teil {
         (self.status.offen() && a > w * 1.15).then(|| (a / w - 1.0) * 100.0)
     }
 
+    /// Tage seit dem Kauf, solange das Teil im Lager liegt
+    pub fn tage_im_lager(&self, kaufdatum: i64, jetzt: i64) -> Option<i64> {
+        (self.status == Status::Lager).then(|| (jetzt - kaufdatum).max(0) / 86_400)
+    }
+
     /// Tage im Inserat, nur solange es inseriert ist
     pub fn tage_inseriert(&self, jetzt: i64) -> Option<i64> {
         (self.status == Status::Inseriert).then_some(())?;
         self.inseriert_am.map(|t| ((jetzt - t).max(0)) / 86_400)
+    }
+}
+
+/// Reihenfolge der Käufe auf der Bestandsseite
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KaufSort {
+    #[default]
+    Neueste,
+    AeltesteOffen,
+    Erwartet,
+}
+
+impl KaufSort {
+    pub const ALLE: [KaufSort; 3] = [KaufSort::Neueste, KaufSort::AeltesteOffen, KaufSort::Erwartet];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            KaufSort::Neueste => "Neueste zuerst",
+            KaufSort::AeltesteOffen => "Älteste offene zuerst",
+            KaufSort::Erwartet => "Höchster erwarteter Gewinn",
+        }
+    }
+
+    /// Indizes der Käufe in dieser Reihenfolge
+    pub fn reihenfolge(self, kaeufe: &[Kauf]) -> Vec<usize> {
+        let mut idx: Vec<usize> = (0..kaeufe.len()).collect();
+        match self {
+            KaufSort::Neueste => idx.sort_by_key(|&i| std::cmp::Reverse((kaeufe[i].datum, i))),
+            // Abgeschlossene ans Ende, sonst ältester Kauf zuerst
+            KaufSort::AeltesteOffen => idx.sort_by_key(|&i| (kaeufe[i].fertig(), kaeufe[i].datum, i)),
+            KaufSort::Erwartet => idx.sort_by(|&a, &b| kaeufe[b].erwartet().total_cmp(&kaeufe[a].erwartet())),
+        }
+        idx
     }
 }
 
@@ -789,6 +829,23 @@ mod tests {
         assert_eq!(m[0], ("2026-12".to_string(), 2, 80.0));
         assert_eq!(m.len(), 3);
         assert_eq!(jahr(&b, "2026"), (3, 180.0));
+    }
+
+    #[test]
+    fn lagerzeit_und_sortierung() {
+        let t = Teil::default();
+        assert_eq!(t.tage_im_lager(0, 20 * 86_400), Some(20));
+        assert_eq!(Teil { status: Status::Inseriert, ..Default::default() }.tage_im_lager(0, 20 * 86_400), None);
+        let kauf = |datum: i64, preis: f64, fertig: bool| Kauf {
+            datum,
+            preis,
+            teile: vec![Teil { status: if fertig { Status::Verkauft } else { Status::Lager }, schaetzung: Some(100.0), erloes: Some(100.0), ..Default::default() }],
+            ..Default::default()
+        };
+        let k = vec![kauf(10, 50.0, true), kauf(30, 80.0, false), kauf(20, 10.0, false)];
+        assert_eq!(KaufSort::Neueste.reihenfolge(&k), vec![1, 2, 0]);
+        assert_eq!(KaufSort::AeltesteOffen.reihenfolge(&k), vec![2, 1, 0]);
+        assert_eq!(KaufSort::Erwartet.reihenfolge(&k), vec![2, 0, 1], "90, 50, 20");
     }
 
     #[test]
