@@ -692,6 +692,9 @@ impl App {
             block(ui, euro(summe.erloes), "erlöst nach Kosten", theme::TEXT);
             block(ui, euro_vz(summe.gewinn), "Gewinn bisher", if summe.gewinn >= 0.0 { GREEN } else { theme::RED });
             block(ui, euro(summe.restwert), "Wert im Lager", BLUE);
+            if summe.gebunden > 0.0 {
+                block(ui, euro(summe.gebunden), "noch gebunden", theme::TEXT_MUTED);
+            }
             block(ui, format!("{} / {}", summe.verkauft, summe.offen), "Teile verkauft / offen", theme::TEXT);
             if let Some(t) = summe.tage_bis_verkauf {
                 block(ui, format!("{t:.0} Tage"), "bis zum Verkauf im Schnitt", theme::TEXT);
@@ -909,6 +912,14 @@ impl App {
                                     if let Some(p) = t.ueber_markt() {
                                         ui.label(RichText::new("über Markt").small().color(theme::YELLOW))
                                             .on_hover_text(format!("Angebot {p:.0} % über dem Marktwert · vielleicht zu teuer"));
+                                    }
+                                    // Lange inseriert oder über Markt: Preis mit einem Klick senken
+                                    let lange = t.tage_inseriert(jetzt).is_some_and(|d| d >= bestand::LANGE_INSERIERT_TAGE);
+                                    if (lange || t.ueber_markt().is_some())
+                                        && ui.small_button("-10 %").on_hover_text("Angebot um 10 % senken, glatt gerundet. Im Inserat auch ändern").clicked()
+                                    {
+                                        t.preis_senken();
+                                        geaendert = true;
                                     }
                                 });
                                 if ui.small_button("×").on_hover_text("Teil entfernen").clicked() {

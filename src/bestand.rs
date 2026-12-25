@@ -126,6 +126,15 @@ impl Teil {
         }
     }
 
+    /// Angebot um 10 % senken, glatt gerundet. Ohne Angebot vom Marktwert aus.
+    pub fn preis_senken(&mut self) {
+        if let Some(basis) = self.angebot.or(self.schaetzung) {
+            let neu = glatter_preis(basis * 0.9);
+            // Bei kleinen Preisen rundet glatter_preis manchmal wieder hoch: dann einen Schritt tiefer
+            self.angebot = Some(if neu >= basis { (basis - 1.0).max(1.0) } else { neu });
+        }
+    }
+
     /// Neuen Marktwert setzen. Der erste bekannte Wert bleibt als Wert beim Kauf stehen.
     pub fn marktwert_setzen(&mut self, wert: f64) {
         self.wert_kauf.get_or_insert(wert);
@@ -300,6 +309,8 @@ pub struct Summe {
     pub erloes: f64,
     pub gewinn: f64,
     pub restwert: f64,
+    /// Kaufpreis und Fahrt, die noch nicht durch Verkäufe zurück sind
+    pub gebunden: f64,
     pub verkauft: usize,
     pub offen: usize,
     /// Durchschnittliche Tage vom Kauf bis zum Verkauf eines Teils
@@ -395,6 +406,7 @@ impl Bestand {
             s.erloes += k.erloes();
             s.gewinn += k.gewinn();
             s.restwert += k.restwert();
+            s.gebunden += (k.kosten() - k.erloes()).max(0.0);
             for t in &k.teile {
                 match t.status {
                     Status::Verkauft => {
@@ -759,6 +771,21 @@ mod tests {
         assert_eq!(m[0], ("2026-12".to_string(), 2, 80.0));
         assert_eq!(m.len(), 3);
         assert_eq!(jahr(&b, "2026"), (3, 180.0));
+    }
+
+    #[test]
+    fn preis_senken_und_gebunden() {
+        let mut t = Teil { angebot: Some(120.0), ..Default::default() };
+        t.preis_senken();
+        assert_eq!(t.angebot, Some(110.0), "108 glatt auf 110");
+        let mut klein = Teil { angebot: Some(10.0), ..Default::default() };
+        klein.preis_senken();
+        assert_eq!(klein.angebot, Some(9.0));
+        let mut ohne = Teil { schaetzung: Some(50.0), ..Default::default() };
+        ohne.preis_senken();
+        assert_eq!(ohne.angebot, Some(45.0));
+        let k = Kauf { preis: 300.0, fahrt: 20.0, teile: vec![Teil { status: Status::Verkauft, erloes: Some(120.0), ..Default::default() }], ..Default::default() };
+        assert_eq!(Bestand { kaeufe: vec![k], naechste_id: 0 }.summe().gebunden, 200.0);
     }
 
     #[test]
