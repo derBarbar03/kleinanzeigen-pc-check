@@ -459,6 +459,32 @@ impl Bestand {
         )
     }
 
+    /// Text der täglichen Erinnerung: was zu versenden ist, lange inseriert oder lange im Lager liegt. `None`, wenn nichts ansteht.
+    pub fn erinnerung(&self, jetzt: i64) -> Option<String> {
+        let mut versenden = 0;
+        let mut lange_inseriert = 0;
+        let mut lange_lager = 0;
+        for k in &self.kaeufe {
+            for t in &k.teile {
+                versenden += usize::from(t.status == Status::Verkauft && t.uebergabe_offen);
+                lange_inseriert += usize::from(t.tage_inseriert(jetzt).is_some_and(|d| d >= LANGE_INSERIERT_TAGE));
+                lange_lager += usize::from(t.tage_im_lager(k.datum, jetzt).is_some_and(|d| d >= LANGE_IM_LAGER_TAGE));
+            }
+        }
+        let teile = |n: usize| if n == 1 { "1 Teil".to_string() } else { format!("{n} Teile") };
+        let mut teile_text = Vec::new();
+        if versenden > 0 {
+            teile_text.push(format!("{} zu versenden", teile(versenden)));
+        }
+        if lange_inseriert > 0 {
+            teile_text.push(format!("{} seit {LANGE_INSERIERT_TAGE}+ Tagen inseriert, Preis senken?", teile(lange_inseriert)));
+        }
+        if lange_lager > 0 {
+            teile_text.push(format!("{} seit {LANGE_IM_LAGER_TAGE}+ Tagen im Lager, inserieren?", teile(lange_lager)));
+        }
+        (!teile_text.is_empty()).then(|| teile_text.join("\n"))
+    }
+
     /// Offene Teile im Bestand je Kategorie der Anzeige: (Kategorie, Anzahl, davon gleiches Modell).
     /// Hilft beim Kauf, nicht dasselbe Teil immer wieder einzulagern.
     pub fn schon_im_lager(&self, a: &AdRecord) -> Vec<(Category, usize, usize)> {
@@ -945,6 +971,24 @@ mod tests {
         assert_eq!(KaufSort::Neueste.reihenfolge(&k), vec![1, 2, 0]);
         assert_eq!(KaufSort::AeltesteOffen.reihenfolge(&k), vec![2, 1, 0]);
         assert_eq!(KaufSort::Erwartet.reihenfolge(&k), vec![2, 0, 1], "90, 50, 20");
+    }
+
+    #[test]
+    fn tagliche_erinnerung() {
+        let jetzt = 100 * 86_400;
+        assert_eq!(Bestand::default().erinnerung(jetzt), None);
+        let k = Kauf {
+            datum: jetzt - 20 * 86_400,
+            teile: vec![
+                Teil { status: Status::Verkauft, uebergabe_offen: true, ..Default::default() },
+                Teil { status: Status::Inseriert, inseriert_am: Some(jetzt - 30 * 86_400), ..Default::default() },
+                Teil { status: Status::Lager, ..Default::default() },
+                Teil { status: Status::Lager, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let text = Bestand { kaeufe: vec![k], naechste_id: 0 }.erinnerung(jetzt).unwrap();
+        assert_eq!(text, "1 Teil zu versenden\n1 Teil seit 21+ Tagen inseriert, Preis senken?\n2 Teile seit 14+ Tagen im Lager, inserieren?");
     }
 
     #[test]

@@ -97,6 +97,8 @@ pub struct Settings {
     pub inserat_fuss: String,
     /// Gezielte Suche nach Teilen mit Höchstpreis, Treffer werden gemeldet
     pub suchauftraege: Vec<crate::suchauftrag::Suchauftrag>,
+    /// Tag der letzten Erinnerung an den Bestand, "JJJJ-MM-TT"
+    pub bestand_erinnert: String,
     pub autostart: bool,
     /// Eigene Akzentfarbe, sonst Windows-Akzentfarbe
     pub accent: Option<[u8; 3]>,
@@ -131,6 +133,7 @@ impl Default for Settings {
             verkauf_kosten: 0.0,
             inserat_fuss: crate::bestand::INSERAT_FUSS.to_string(),
             suchauftraege: Vec::new(),
+            bestand_erinnert: String::new(),
             autostart: false,
             accent: None,
         }

@@ -702,6 +702,21 @@ impl App {
         self.bestand_geaendert.get_or_insert_with(Instant::now);
     }
 
+    /// Einmal am Tag per Windows-Meldung erinnern, was im Bestand ansteht. Nicht in der Ruhezeit.
+    fn bestand_erinnern(&mut self) {
+        let jetzt = chrono::Local::now();
+        let heute = jetzt.format("%Y-%m-%d").to_string();
+        if self.settings.bestand_erinnert == heute || !self.settings.windows_notify || self.settings.ruhezeit(chrono::Timelike::hour(&jetzt)) {
+            return;
+        }
+        if let Some(text) = self.bestand.erinnerung(jetzt.timestamp()) {
+            pc_check::melden::windows_text("PC-Check · Bestand", &text, "");
+        }
+        self.settings.bestand_erinnert = heute.clone();
+        self.edit.bestand_erinnert = heute;
+        self.settings.save(&self.dir);
+    }
+
     fn bestand_schreiben(&mut self, sofort: bool) {
         if let Some(seit) = self.bestand_geaendert {
             if sofort || seit.elapsed() >= Duration::from_secs(1) {
@@ -1886,6 +1901,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_events();
         self.ausschluss_aktualisieren();
+        self.bestand_erinnern();
         self.bestand_schreiben(false);
         if self.bestand_geaendert.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(1100));
