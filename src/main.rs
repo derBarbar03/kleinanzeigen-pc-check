@@ -32,8 +32,16 @@ enum Tab {
     Log,
 }
 
-/// Ergebnis einer Marktwert-Abfrage für ein Teil im Bestand: Teil-ID, Wert, eBay-Link, Kleinanzeigen-Link, Quelle
-type Marktwert = (u64, Option<f64>, Option<String>, Option<String>, String);
+/// Ergebnis einer Marktwert-Abfrage für ein Teil im Bestand
+struct Marktwert {
+    id: u64,
+    wert: Option<f64>,
+    /// Erkannte Kategorie, für Teile von Hand ohne Kategorie
+    kategorie: Option<pc_check::model::Category>,
+    link: Option<String>,
+    ka_link: Option<String>,
+    quelle: String,
+}
 
 #[derive(PartialEq, Clone, Copy)]
 enum Filter {
@@ -284,18 +292,21 @@ impl App {
         if let Some(rx) = &self.wert_rx {
             if let Ok(werte) = rx.try_recv() {
                 let mut n = 0;
-                for (id, wert, link, ka_link, quelle) in werte {
-                    if let Some(t) = self.bestand.kaeufe.iter_mut().flat_map(|k| k.teile.iter_mut()).find(|t| t.id == id) {
-                        if let Some(w) = wert {
+                for m in werte {
+                    if let Some(t) = self.bestand.kaeufe.iter_mut().flat_map(|k| k.teile.iter_mut()).find(|t| t.id == m.id) {
+                        if let Some(w) = m.wert {
                             n += usize::from(t.schaetzung != Some(w));
                             t.marktwert_setzen(w);
-                            t.quelle = quelle;
+                            t.quelle = m.quelle;
+                        }
+                        if t.kategorie.is_none() {
+                            t.kategorie = m.kategorie;
                         }
                         if t.link.is_none() {
-                            t.link = link;
+                            t.link = m.link;
                         }
                         if t.ka_link.is_none() {
-                            t.ka_link = ka_link;
+                            t.ka_link = m.ka_link;
                         }
                     }
                 }
@@ -1104,7 +1115,14 @@ impl App {
                     .map(|(id, kategorie, name)| {
                         let v = evaluate(&extract(&name, ""), None, false, None, &m, &deal, true);
                         let p = v.parts.iter().find(|p| kategorie.is_none_or(|c| c == p.category));
-                        (id, p.and_then(|p| p.value), p.and_then(|p| p.ebay_url.clone()), p.and_then(|p| p.ka_url.clone()), p.map(|p| p.source.clone()).unwrap_or_default())
+                        Marktwert {
+                            id,
+                            wert: p.and_then(|p| p.value),
+                            kategorie: p.map(|p| p.category),
+                            link: p.and_then(|p| p.ebay_url.clone()),
+                            ka_link: p.and_then(|p| p.ka_url.clone()),
+                            quelle: p.map(|p| p.source.clone()).unwrap_or_default(),
+                        }
                     })
                     .collect();
                 m.set_priority(false);
