@@ -145,6 +145,13 @@ impl Teil {
         }
     }
 
+    /// Angebot aus dem Marktwert setzen: 0,9 für einen schnellen Verkauf, 1,1 mit Luft zum Verhandeln. Glatt gerundet.
+    pub fn angebot_vom_markt(&mut self, faktor: f64) {
+        if let Some(w) = self.schaetzung.filter(|w| *w > 0.0) {
+            self.angebot = Some(glatter_preis(w * faktor));
+        }
+    }
+
     /// Angebot um 10 % senken, glatt gerundet. Ohne Angebot vom Marktwert aus.
     pub fn preis_senken(&mut self) {
         if let Some(basis) = self.angebot.or(self.schaetzung) {
@@ -1008,6 +1015,18 @@ mod tests {
         assert_eq!(datum_lesen("3.11.26"), Some(t));
         assert_eq!(datum_lesen("31.02.2026"), None);
         assert_eq!(datum_lesen("gestern"), None);
+    }
+
+    #[test]
+    fn angebot_aus_marktwert() {
+        let mut t = Teil { schaetzung: Some(200.0), ..Default::default() };
+        t.angebot_vom_markt(0.9);
+        assert_eq!(t.angebot, Some(180.0));
+        t.angebot_vom_markt(1.1);
+        assert_eq!(t.angebot, Some(220.0));
+        let mut ohne = Teil::default();
+        ohne.angebot_vom_markt(1.1);
+        assert_eq!(ohne.angebot, None);
     }
 
     #[test]

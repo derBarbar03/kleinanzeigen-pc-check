@@ -626,6 +626,10 @@ impl App {
                                 let art = art(&a.extraction);
                                 if matches!(art, Art::Einzelteil | Art::Bundle) {
                                     ui.label(RichText::new(art.name()).small().color(BLUE));
+                                } else if art == Art::KomplettPc && !a.valuation.missing.is_empty() {
+                                    // Unvollständiger PC, etwa ohne Grafikkarte: oft gut zum Ausschlachten
+                                    let fehlt: Vec<&str> = a.valuation.missing.iter().map(|c| c.short()).collect();
+                                    ui.label(RichText::new(format!("ohne {}", fehlt.join(", "))).small().color(BLUE));
                                 }
                                 if a.versand {
                                     ui.label(RichText::new("Versand").small().color(theme::TEXT_MUTED)).on_hover_text("Versand möglich: zählt Versandkosten statt Fahrt, wenn günstiger");
@@ -1061,6 +1065,24 @@ impl App {
                                         kopieren = Some((t.name.clone(), format!("{titel}\n\n{text}")));
                                     }
                                     r.context_menu(|ui| {
+                                        // Preisstrategie: setzt das Angebot und kopiert gleich das Inserat
+                                        if t.schaetzung.is_some() {
+                                            if ui.button("Schnell verkaufen: 10 % unter Marktwert").clicked() {
+                                                t.angebot_vom_markt(0.9);
+                                                geaendert = true;
+                                                let (titel, text, _) = bestand::inserat(t, &fuss, &ort);
+                                                kopieren = Some((t.name.clone(), format!("{titel}\n\n{text}")));
+                                                ui.close();
+                                            }
+                                            if ui.button("Mit Luft zum Verhandeln: 10 % über Marktwert").clicked() {
+                                                t.angebot_vom_markt(1.1);
+                                                geaendert = true;
+                                                let (titel, text, _) = bestand::inserat(t, &fuss, &ort);
+                                                kopieren = Some((t.name.clone(), format!("{titel}\n\n{text}")));
+                                                ui.close();
+                                            }
+                                            ui.separator();
+                                        }
                                         if ui.button("Für eBay kopieren").clicked() {
                                             let (titel, text, _) = bestand::inserat_fuer(t, &fuss, &ort, bestand::Plattform::Ebay);
                                             kopieren = Some((format!("{} (eBay)", t.name), format!("{titel}\n\n{text}")));

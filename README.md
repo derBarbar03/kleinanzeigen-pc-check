@@ -52,7 +52,8 @@ nimmt alle gewählten Teile mit Gesamtpreis. Je Kauf steht die
 erwartete Rendite, unten auf der Seite je Kategorie, wie viele Teile verkauft sind, zu wie viel Prozent vom Marktwert und nach wie
 vielen Tagen: So lassen sich die nächsten Preise besser ansetzen. Gehäuse bekommen im Inserat „nur Abholung“. Unter „Verkäufe“ stehen die Verkäufe je Monat und für das laufende Jahr
 je Plattform Anzahl und Umsatz neben der Meldegrenze der Plattformen an das Finanzamt (30 Verkäufe oder 2.000 € im Jahr, je Plattform, laut
-Plattformen-Steuertransparenzgesetz), ab 80 % gelb. Gezählt wird nur, was im Bestand steht, keine Steuerberatung. „Inserat“ kopiert (Rechtsklick: für eBay, mit längerem Titel und Preisvorschlägen statt VB)
+Plattformen-Steuertransparenzgesetz), ab 80 % gelb. Gezählt wird nur, was im Bestand steht, keine Steuerberatung. „Inserat“ kopiert (Rechtsklick: „Schnell verkaufen“ 10 % unter Marktwert, „Mit Luft zum Verhandeln“ 10 % darüber, oder für
+eBay mit längerem Titel und Preisvorschlägen statt VB)
 Titel, Text mit dem eingetragenen Zustand (etwa „mit OVP“) und Preisvorschlag für Kleinanzeigen in die Zwischenablage, der Text unter jedem Inserat steht in den Einstellungen unter
 Wiederverkauf. „eBay“ öffnet die verkauften Angebote zum Teil, „KA“ die aktuellen Angebote auf Kleinanzeigen, also die Konkurrenz. Liegt ein
 Angebot mehr als 15 % über dem Marktwert, steht daneben gelb „über Markt“. Bei solchen und lange inserierten Teilen senkt „-10 %“
@@ -71,7 +72,7 @@ letzten 14 Tage bleiben.
 deren Titel eine CPU, Grafikkarte, ein Mainboard, RAM, eine SSD oder ein Bundle/Aufrüstkit nennt, Drucker, Monitore und Zubehör bleiben
 draußen. Einzelteile und Bundles haben eigene Deal-Schwellen (Standard 40 € Ersparnis und Faktor 1,3), weil ein RAM-Kit selten 100 €
 spart, und jedes Teil mit Marktwert zählt, nicht nur CPU oder Grafikkarte. Bei „Versand möglich“ zählen die Versandkosten (Standard
-6,50 €) statt der Fahrt, wenn sie günstiger sind. In der Liste stehen „Einzelteil“, „Bundle“ und „Versand“, der Filter „Einzelteile
+6,50 €) statt der Fahrt, wenn sie günstiger sind. In der Liste stehen „Einzelteil“, „Bundle“ und „Versand“, unvollständige PCs tragen etwa „ohne GPU“, der Filter „Einzelteile
 und Bundles“ zeigt nur diese. Abschalten lässt sich die Suche unter Einstellungen → Suche.
 
 **Suchaufträge**: Unter Einstellungen → Suchaufträge stehen gesuchte Teile mit Höchstpreis, etwa „RTX 3080“ bis 500 €. Neue
