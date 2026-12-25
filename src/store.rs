@@ -95,6 +95,10 @@ pub struct Settings {
     pub verkauf_kosten: f64,
     /// Wiederverkauf: Text unter jedem Inserat, `{ort}` steht für den eigenen Ort
     pub inserat_fuss: String,
+    /// Auch Einzelteile und Bundles aus "PC-Zubehör & Software" durchsuchen
+    pub teile_suchen: bool,
+    /// Versandkosten für Anzeigen mit "Versand möglich", statt der Fahrt, wenn günstiger
+    pub versandkosten: f64,
     /// Gezielte Suche nach Teilen mit Höchstpreis, Treffer werden gemeldet
     pub suchauftraege: Vec<crate::suchauftrag::Suchauftrag>,
     /// Tag der letzten Erinnerung an den Bestand, "JJJJ-MM-TT"
@@ -132,6 +136,8 @@ impl Default for Settings {
             letzter_start: String::new(),
             verkauf_kosten: 0.0,
             inserat_fuss: crate::bestand::INSERAT_FUSS.to_string(),
+            teile_suchen: true,
+            versandkosten: 6.5,
             suchauftraege: Vec::new(),
             bestand_erinnert: String::new(),
             autostart: false,
@@ -173,6 +179,10 @@ pub struct AdRecord {
     pub lon: Option<f64>,
     pub travel: Option<Travel>,
     pub notified: bool,
+    /// Aus der Suche nach Einzelteilen und Bundles (PC-Zubehör)
+    pub teil: bool,
+    /// Verkäufer bietet Versand an: dann zählen Versandkosten statt Fahrt, wenn günstiger
+    pub versand: bool,
     /// Vom Nutzer gemerkt
     pub starred: bool,
     /// Vom Nutzer ausgeblendet: erscheint nur noch unter "Ausgeblendet"

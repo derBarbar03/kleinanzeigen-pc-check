@@ -10,6 +10,7 @@
 use crate::extract::extract;
 use crate::kleinanzeigen::{self, AdSummary};
 use crate::market::MarketService;
+use crate::model::Category;
 use crate::net::{FetchError, Fetcher};
 use crate::store::{now_ts, posted_ts, AdRecord, Settings, Store};
 use crate::travel::{estimate, route_key, Router, Travel};
@@ -176,7 +177,10 @@ impl State {
         if reextract {
             rec.extraction = extract(&rec.title, &rec.description);
         }
-        let travel_cost = rec.travel.filter(|_| self.settings.travel.enabled).map(|t| self.settings.travel.round_trip_cost(&t));
+        let fahrt = rec.travel.filter(|_| self.settings.travel.enabled).map(|t| self.settings.travel.round_trip_cost(&t));
+        // Mit Versand: Versandkosten statt Fahrt, wenn günstiger. Bei Einzelteilen meist der Fall
+        let versand = self.settings.versandkosten;
+        let travel_cost = if rec.versand { Some(fahrt.map_or(versand, |f| f.min(versand))) } else { fahrt };
         rec.valuation = evaluate(&rec.extraction, rec.price, rec.negotiable, travel_cost, &self.market, &self.settings.deal, allow_fetch);
     }
 
@@ -326,11 +330,15 @@ impl State {
                 new_total += n;
             }
         }
+        if self.settings.teile_suchen && !self.stop_requested() {
+            new_total += self.scan_teile(&mut changed)?;
+        }
         if full && !self.stop_requested() {
             let now = now_ts();
             let mut gone = 0;
             for a in self.store.ads.iter_mut() {
-                if !a.manual && !seen.contains(&a.id) && a.gone_since.is_none() {
+                // Teile-Anzeigen kommen aus einer eigenen Suche, ihr Offline-Stand entsteht dort
+                if !a.manual && !a.teil && !seen.contains(&a.id) && a.gone_since.is_none() {
                     a.gone_since = Some(now);
                     gone += 1;
                 }
@@ -367,6 +375,61 @@ impl State {
         Ok(new_total)
     }
 
+    /// Einzelteile und Bundles aus "PC-Zubehör & Software": nur die neuesten Seiten, und nur Anzeigen, deren Titel
+    /// ein Teil nennt. Drucker, Monitore und Stühle werden gar nicht erst geöffnet.
+    fn scan_teile(&mut self, changed: &mut Vec<String>) -> Result<usize, FetchError> {
+        let id = self.location_id().map_err(FetchError::Other)?;
+        let (radius, pages) = (self.settings.radius_km, self.settings.pages.max(1));
+        let now = now_ts();
+        let mut neu = 0;
+        for page in 1..=pages {
+            self.poll_commands();
+            if self.stop_requested() {
+                break;
+            }
+            self.status(format!("Einzelteile und Bundles · Seite {page}"));
+            let url = kleinanzeigen::search_url(kleinanzeigen::TEILE_SLUG, kleinanzeigen::TEILE_ID, &id, radius, page);
+            let items = kleinanzeigen::parse_search_results(&self.fetcher.get(&url)?);
+            if items.is_empty() {
+                break;
+            }
+            let mut page_neu = 0;
+            for it in items {
+                if let Some(a) = self.store.get_mut(&it.id) {
+                    a.last_seen = now;
+                    a.gone_since = None;
+                    if !it.price_text.is_empty() && a.price_text != it.price_text {
+                        let alt = std::mem::replace(&mut a.price_text, it.price_text.clone());
+                        if !alt.is_empty() {
+                            a.price_history.push((now, alt));
+                            let zu_viel = a.price_history.len().saturating_sub(10);
+                            a.price_history.drain(..zu_viel);
+                        }
+                        changed.push(it.id.clone());
+                    }
+                    continue;
+                }
+                if self.store.queue.iter().any(|q| q.id == it.id) || !teil_im_titel(&it.title) {
+                    continue;
+                }
+                self.store.queue.push(AdSummary { snippet: String::new(), teil: true, ..it });
+                page_neu += 1;
+            }
+            neu += page_neu;
+            if page_neu == 0 {
+                break; // nur noch Bekanntes oder Unpassendes
+            }
+        }
+        // Diese Suche sieht nur die neuesten Seiten: wer eine Woche nicht mehr auftaucht, gilt als weg
+        for a in self.store.ads.iter_mut().filter(|a| a.teil && !a.manual && a.gone_since.is_none() && now - a.last_seen > 7 * 86_400) {
+            a.gone_since = Some(now);
+        }
+        if neu > 0 {
+            self.log(format!("{neu} neue Einzelteile und Bundles"));
+        }
+        Ok(neu)
+    }
+
     /// Anzeigenseite lesen und vollständig bewerten.
     fn read_ad(&mut self, it: &AdSummary, manual: bool) -> Result<AdRecord, FetchError> {
         let html = self.fetcher.get(&it.url)?;
@@ -391,6 +454,8 @@ impl State {
             lat: d.lat,
             lon: d.lon,
             valuation: Valuation::default(),
+            teil: it.teil,
+            versand: it.versand,
             ..Default::default()
         };
         rec.travel = self.compute_travel(&rec);
@@ -854,4 +919,23 @@ pub fn spawn(settings: Settings, dir: PathBuf, market: Arc<MarketService>, fetch
         st.save();
     });
     Worker { tx, rx, abort }
+}
+
+/// Nennt der Titel ein Teil, das sich lohnt (CPU, Grafikkarte, Mainboard, RAM, Speicher) oder ein Bundle? Gesuche nicht.
+pub fn teil_im_titel(titel: &str) -> bool {
+    let e = extract(titel, "");
+    !e.flags.wanted && (e.flags.bundle || e.parts.iter().any(|p| matches!(p.category, Category::Cpu | Category::Gpu | Category::Mainboard | Category::Ram | Category::Storage)))
+}
+
+#[cfg(test)]
+mod teile_tests {
+    #[test]
+    fn teile_im_titel_erkennen() {
+        assert!(super::teil_im_titel("ASUS TUF Gaming GeForce RTX 3080 OC 12GB (OVP)"));
+        assert!(super::teil_im_titel("32GB DDR4-2666 RAM Arbeitsspeicher"));
+        assert!(super::teil_im_titel("AMD Ryzen 9 7950X3D Prozessor mit OVP"));
+        assert!(!super::teil_im_titel("HP Color LaserJet CP4525DN Drucker"));
+        assert!(!super::teil_im_titel("Iiyama G-Master Gaming Monitor"));
+        assert!(!super::teil_im_titel("Suche RTX 3080"), "Gesuche nicht");
+    }
 }

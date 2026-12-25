@@ -12,7 +12,7 @@ use pc_check::net::Fetcher;
 use pc_check::bestand::{self, Bestand, Status};
 use pc_check::store::{data_dir, AdRecord, Settings};
 use pc_check::travel::{fmt_minutes, TravelSettings};
-use pc_check::valuation::{evaluate, Origin, PartValue, Valuation};
+use pc_check::valuation::{art, evaluate, Art, Origin, PartValue, Valuation};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -55,12 +55,13 @@ enum Filter {
     PriceDrop,
     Neu,
     Suche,
+    Teile,
     Gone,
     Hidden,
 }
 
 impl Filter {
-    const ALL: [Filter; 11] = [
+    const ALL: [Filter; 12] = [
         Filter::All,
         Filter::Deals,
         Filter::PossibleDeals,
@@ -70,6 +71,7 @@ impl Filter {
         Filter::PriceDrop,
         Filter::Neu,
         Filter::Suche,
+        Filter::Teile,
         Filter::Gone,
         Filter::Hidden,
     ];
@@ -84,6 +86,7 @@ impl Filter {
             Filter::PriceDrop => "Preis gesenkt",
             Filter::Neu => "Neu seit dem letzten Start",
             Filter::Suche => "Suchaufträge",
+            Filter::Teile => "Einzelteile und Bundles",
             Filter::Gone => "Offline",
             Filter::Hidden => "Ausgeblendet",
         }
@@ -363,6 +366,7 @@ impl App {
                 Filter::Starred => a.starred,
                 Filter::Neu => self.ist_neu(a),
                 Filter::Suche => pc_check::suchauftrag::treffer(&self.settings.suchauftraege, a).is_some(),
+                Filter::Teile => matches!(art(&a.extraction), Art::Einzelteil | Art::Bundle),
                 Filter::PriceDrop => preis_vorher(a).is_some(),
                 Filter::Deals => a.valuation.is_deal,
                 Filter::PossibleDeals => a.valuation.is_deal || a.valuation.possible_deal,
@@ -617,6 +621,14 @@ impl App {
                                 }
                                 if im_bestand.contains(a.id.as_str()) {
                                     ui.label(RichText::new("Bestand").small().color(GREEN));
+                                }
+                                // Einzelteil oder Bundle, Versand: wichtig für Teilehändler
+                                let art = art(&a.extraction);
+                                if matches!(art, Art::Einzelteil | Art::Bundle) {
+                                    ui.label(RichText::new(art.name()).small().color(BLUE));
+                                }
+                                if a.versand {
+                                    ui.label(RichText::new("Versand").small().color(theme::TEXT_MUTED)).on_hover_text("Versand möglich: zählt Versandkosten statt Fahrt, wenn günstiger");
                                 }
                                 if let Some(n) = &notiz {
                                     ui.label(RichText::new(n).small().color(theme::YELLOW)).on_hover_text(&a.note);
@@ -1507,6 +1519,10 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
         ui.label("Seiten pro Runde");
         ui.add(egui::DragValue::new(&mut s.pages).range(1..=20)).on_hover_text("Endet früher, wenn eine Seite nur bekannte Anzeigen enthält");
         ui.end_row();
+        ui.label("Einzelteile und Bundles");
+        ui.checkbox(&mut s.teile_suchen, "Auch PC-Zubehör durchsuchen: Grafikkarten, CPUs, Mainboards, RAM, SSDs, Aufrüstkits")
+            .on_hover_text("Nur Anzeigen, deren Titel ein Teil nennt, werden geöffnet. Drucker, Monitore und Zubehör bleiben draußen");
+        ui.end_row();
         ui.label("Neue Anzeigen pro Runde");
         ui.add(egui::DragValue::new(&mut s.max_new_per_cycle).range(5..=500));
         ui.end_row();
@@ -1589,13 +1605,24 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
             ui.label(RichText::new("leer = Suchort").small().weak());
         });
         ui.end_row();
+        ui.label("Versandkosten");
+        ui.add(dec(&mut s.versandkosten, 2).range(0.0..=50.0).speed(0.1).suffix(" €"))
+            .on_hover_text("Bei \"Versand möglich\" zählen diese statt der Fahrt, wenn sie günstiger sind");
+        ui.end_row();
 
         head(ui, "Deal");
         ui.label("Mindestersparnis");
-        ui.add(egui::DragValue::new(&mut s.deal.min_savings_eur).range(0.0..=5000.0).suffix(" €"));
+        ui.add(egui::DragValue::new(&mut s.deal.min_savings_eur).range(0.0..=5000.0).suffix(" €")).on_hover_text("Für Komplett-PCs");
         ui.end_row();
         ui.label("Mindestfaktor");
-        ui.add(dec(&mut s.deal.min_ratio, 2).range(1.0..=5.0).speed(0.01)).on_hover_text("Worst Case geteilt durch Preis und Fahrt");
+        ui.add(dec(&mut s.deal.min_ratio, 2).range(1.0..=5.0).speed(0.01)).on_hover_text("Worst Case geteilt durch Preis und Fahrt, für Komplett-PCs");
+        ui.end_row();
+        ui.label("Teile: Mindestersparnis");
+        ui.add(egui::DragValue::new(&mut s.deal.teile_min_savings_eur).range(0.0..=5000.0).suffix(" €"))
+            .on_hover_text("Für Einzelteile und Bundles. Ein RAM-Kit spart selten 100 €, ist aber trotzdem ein guter Kauf");
+        ui.end_row();
+        ui.label("Teile: Mindestfaktor");
+        ui.add(dec(&mut s.deal.teile_min_ratio, 2).range(1.0..=5.0).speed(0.01)).on_hover_text("Für Einzelteile und Bundles");
         ui.end_row();
 
         ui.label("Ausschließen");

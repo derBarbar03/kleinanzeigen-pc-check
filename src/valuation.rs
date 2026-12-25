@@ -14,6 +14,41 @@ use serde::{Deserialize, Serialize};
 /// Bei Änderungen an der Bewertung erhöhen: gespeicherte Anzeigen werden dann beim Start neu berechnet.
 pub const VALUATION_VERSION: u32 = 4;
 
+/// Was eine Anzeige anbietet
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Art {
+    KomplettPc,
+    /// Mehrere Teile ohne kompletten PC, etwa CPU, Mainboard und RAM
+    Bundle,
+    Einzelteil,
+    /// Keine Teile erkannt
+    Unbekannt,
+}
+
+impl Art {
+    pub fn name(self) -> &'static str {
+        match self {
+            Art::KomplettPc => "Komplett-PC",
+            Art::Bundle => "Bundle",
+            Art::Einzelteil => "Einzelteil",
+            Art::Unbekannt => "",
+        }
+    }
+}
+
+/// Komplett-PC, Bundle oder Einzelteil, aus den erkannten Teilen
+pub fn art(e: &Extraction) -> Art {
+    if e.flags.complete_pc {
+        return Art::KomplettPc;
+    }
+    let kategorien: std::collections::HashSet<Category> = e.parts.iter().map(|p| p.category).collect();
+    match kategorien.len() {
+        0 => Art::Unbekannt,
+        1 if !e.flags.bundle => Art::Einzelteil,
+        _ => Art::Bundle,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Origin {
     /// in der Anzeige genau genannt – zählt zum Worst Case
@@ -58,11 +93,14 @@ pub struct DealSettings {
     pub estimate_missing: bool,
     /// Netzteil, Gehäuse und HDDs nicht einrechnen
     pub exclude_psu_case_hdd: bool,
+    /// Für Einzelteile und Bundles: eigene, niedrigere Schwellen, ein RAM-Kit spart keine 100 €
+    pub teile_min_savings_eur: f64,
+    pub teile_min_ratio: f64,
 }
 
 impl Default for DealSettings {
     fn default() -> Self {
-        DealSettings { min_savings_eur: 100.0, min_ratio: 1.25, estimate_missing: true, exclude_psu_case_hdd: true }
+        DealSettings { min_savings_eur: 100.0, min_ratio: 1.25, estimate_missing: true, exclude_psu_case_hdd: true, teile_min_savings_eur: 40.0, teile_min_ratio: 1.3 }
     }
 }
 
@@ -323,10 +361,14 @@ pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, travel_cos
         v.diff_possible = Some((v.possible - p).round() + 0.0);
         v.ratio = if p_worst > 0.0 { Some(((v.worst / p_worst) * 100.0).round() / 100.0) } else { None };
     }
-    let core = |origins: &[Origin]| v.parts.iter().any(|p| origins.contains(&p.origin) && matches!(p.category, Category::Cpu | Category::Gpu) && p.value.is_some());
+    // Komplett-PC: CPU oder GPU muss dabei sein. Einzelteile und Bundles: jedes Teil mit Marktwert zählt,
+    // mit eigenen Schwellen, damit auch ein günstiges RAM-Kit oder Mainboard ein Deal sein kann
+    let komplett = art(e) == Art::KomplettPc;
+    let core = |origins: &[Origin]| v.parts.iter().any(|p| origins.contains(&p.origin) && (!komplett || matches!(p.category, Category::Cpu | Category::Gpu)) && p.value.is_some());
     let (core_listed, core_any) = (core(&[Origin::Listed]), core(&[Origin::Listed, Origin::Estimated]));
     let blocked = f.wanted || f.trade || f.defect || f.integrated || f.multi;
-    let meets = |total: f64, p: f64| total - p >= deal.min_savings_eur && (p == 0.0 || total / p >= deal.min_ratio);
+    let (min_savings, min_ratio) = if komplett { (deal.min_savings_eur, deal.min_ratio) } else { (deal.teile_min_savings_eur, deal.teile_min_ratio) };
+    let meets = |total: f64, p: f64| total - p >= min_savings && (p == 0.0 || total / p >= min_ratio);
     if let (Some(p), Some(pw), false) = (price, v.price_worst, blocked) {
         // Worst Case: genannte Teile gegen Preis plus Fahrt; Möglich: mit Schätzungen gegen den reinen Preis
         v.is_deal = core_listed && meets(v.worst, pw);
@@ -371,6 +413,28 @@ mod tests {
         m.settings.lock().unwrap().new_price_cap = false;
         let v = evaluate(&x, Some(100.0), false, None, &m, &DealSettings::default(), false);
         assert_eq!(v.parts.iter().find(|p| p.category == Category::Gpu).unwrap().value, Some(300.0));
+    }
+
+    #[test]
+    fn einzelteile_und_bundles() {
+        let m = market(&[("ram:ddr4:32", 110.0), ("amd:ryzen-5-5600x", 100.0), ("socket:am4", 70.0), ("nvidia:rtx-3070", 300.0)]);
+        // Ein RAM-Kit für 60 € bei 110 € Marktwert: 50 € gespart, Faktor 1,8. Als Einzelteil ein Deal, ohne CPU oder GPU
+        let ram = extract("32GB DDR4 RAM Arbeitsspeicher", "");
+        assert_eq!(art(&ram), Art::Einzelteil);
+        let v = evaluate(&ram, Some(60.0), false, None, &m, &DealSettings::default(), false);
+        assert!(v.is_deal, "{v:?}");
+        // Mit den PC-Schwellen (100 € Ersparnis) wäre es keiner
+        let streng = DealSettings { teile_min_savings_eur: 100.0, ..DealSettings::default() };
+        assert!(!evaluate(&ram, Some(60.0), false, None, &m, &streng, false).is_deal);
+        // Aufrüstkit: Bundle, keine geschätzten Teile
+        let kit = extract("Aufrüstkit Ryzen 5 5600X B550 16GB", "");
+        assert_eq!(art(&kit), Art::Bundle);
+        let v = evaluate(&kit, Some(100.0), false, None, &m, &DealSettings::default(), false);
+        assert!(v.parts.iter().all(|p| p.origin != Origin::Estimated));
+        // Komplett-PC bleibt Komplett-PC, mit den PC-Schwellen
+        let pc = extract("Gaming PC", "Ryzen 5 5600X, RTX 3070, 16GB DDR4");
+        assert_eq!(art(&pc), Art::KomplettPc);
+        assert_eq!(art(&extract("Drucker HP LaserJet", "")), Art::Unbekannt);
     }
 
     #[test]

@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 pub const BASE: &str = "https://www.kleinanzeigen.de";
+/// Kategorie "PC-Zubehör & Software": Einzelteile und Bundles
+pub const TEILE_SLUG: &str = "s-pc-zubehoer-software";
+pub const TEILE_ID: u32 = 225;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AdSummary {
@@ -18,6 +21,12 @@ pub struct AdSummary {
     pub date_text: String,
     pub snippet: String,
     pub topad: bool,
+    /// Verkäufer bietet Versand an ("Versand möglich")
+    #[serde(default)]
+    pub versand: bool,
+    /// Aus der Suche nach Einzelteilen und Bundles
+    #[serde(default)]
+    pub teil: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -220,6 +229,8 @@ pub fn parse_search_results(html: &str) -> Vec<AdSummary> {
             topad: date.is_empty(),
             date_text: date,
             snippet,
+            versand: art.text().collect::<String>().contains("Versand möglich"),
+            teil: false,
         });
     }
     out
@@ -295,6 +306,14 @@ pub fn list_km(location: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn versand_aus_der_suche() {
+        let html = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/search_2026.html")).unwrap();
+        let items = parse_search_results(&html);
+        assert!(items.iter().any(|i| i.versand), "eine Anzeige mit Versand möglich");
+        assert!(items.iter().any(|i| !i.versand));
+    }
+
     use super::*;
 
     #[test]
