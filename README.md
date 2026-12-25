@@ -92,6 +92,9 @@ meist verschickt, der Umkreis spielt dann keine Rolle. Am schnellsten geht ein S
 Anzeigen, in denen alle Wörter vorkommen und die nicht mehr kosten, kommen als Meldung über Windows und Telegram, mit Ruhezeit und
 Ausschlusswörtern wie bei Deals. Der Filter „Suchaufträge“ zeigt alle Treffer.
 
+**Weiterverkauf**: Bei Einzelteilen und Bundles steht in der Detailansicht, was der Weiterverkauf zu glatten Preisen bringt und was
+nach Einkauf, Versand oder Fahrt und Kosten je Teil bleibt. Das Höchstgebot rechnet bei Teilen mit dem Mindestgewinn für Teile.
+
 **Schon im Lager**: Liegen Teile derselben Kategorie noch offen im Bestand, nennt die Detailansicht sie, gelb, wenn es dasselbe
 Modell ist: So stapeln sich nicht dieselben schwer verkäuflichen Teile.
 
