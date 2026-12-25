@@ -218,3 +218,15 @@ fn title_storage_and_gpu_modules() {
     assert!(extract("MSI Radeon RX 6600 XT MECH 2X 8GB – Voll funktionsfähig", "").first(Category::Ram).is_none());
     assert_eq!(extract("Corsair Vengeance 2x 8GB", "").first(Category::Ram).unwrap().attrs.gb, Some(16));
 }
+
+#[test]
+fn ovp_rechnung_garantie() {
+    let e = extract("RTX 3070 mit OVP", "Rechnung vorhanden, Restgarantie bis 2027.");
+    for x in ["OVP", "Rechnung", "Garantie"] {
+        assert!(e.flags.extras.iter().any(|v| v == x), "{x} fehlt: {:?}", e.flags.extras);
+    }
+    let ohne = extract("RTX 3070", "Ohne OVP, keine Rechnung. Privatverkauf, keine Garantie und Rücknahme.");
+    for x in ["OVP", "Rechnung", "Garantie"] {
+        assert!(!ohne.flags.extras.iter().any(|v| v == x), "{x} verneint: {:?}", ohne.flags.extras);
+    }
+}

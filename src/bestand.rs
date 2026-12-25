@@ -440,6 +440,10 @@ impl Bestand {
                 ..Default::default()
             });
         }
+        // Einzelteil mit OVP, Rechnung oder Restgarantie: gleich als Zustand fürs spätere Inserat
+        if teile.len() == 1 {
+            teile[0].zustand = zustand_aus_extras(&a.extraction.flags.extras);
+        }
         let id = self.neue_id();
         self.kaeufe.push(Kauf {
             id,
@@ -589,6 +593,22 @@ fn sichern(dir: &Path, tag: &str) {
     while alle.len() > SICHERUNGEN {
         let _ = std::fs::remove_file(alle.remove(0));
     }
+}
+
+/// "mit OVP, Rechnung vorhanden, Restgarantie" aus den erkannten Extras der Anzeige
+pub fn zustand_aus_extras(extras: &[String]) -> String {
+    let hat = |x: &str| extras.iter().any(|e| e == x);
+    let mut teile = Vec::new();
+    if hat("OVP") {
+        teile.push("mit OVP");
+    }
+    if hat("Rechnung") {
+        teile.push("Rechnung vorhanden");
+    }
+    if hat("Garantie") {
+        teile.push("Restgarantie");
+    }
+    teile.join(", ")
 }
 
 /// Höchstes Gebot für eine Anzeige, damit nach Fahrt und Kosten je Teil noch `ziel` Euro Gewinn bleiben.
@@ -1015,6 +1035,13 @@ mod tests {
         assert_eq!(datum_lesen("3.11.26"), Some(t));
         assert_eq!(datum_lesen("31.02.2026"), None);
         assert_eq!(datum_lesen("gestern"), None);
+    }
+
+    #[test]
+    fn zustand_aus_der_anzeige() {
+        let extras: Vec<String> = ["Monitor", "OVP", "Rechnung"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(zustand_aus_extras(&extras), "mit OVP, Rechnung vorhanden");
+        assert_eq!(zustand_aus_extras(&[]), "");
     }
 
     #[test]

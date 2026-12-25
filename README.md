@@ -72,7 +72,9 @@ letzten 14 Tage bleiben.
 deren Titel eine CPU, Grafikkarte, ein Mainboard, RAM, eine SSD oder ein Bundle/Aufrüstkit nennt, Drucker, Monitore und Zubehör bleiben
 draußen. Einzelteile und Bundles haben eigene Deal-Schwellen (Standard 40 € Ersparnis und Faktor 1,3), weil ein RAM-Kit selten 100 €
 spart, und jedes Teil mit Marktwert zählt, nicht nur CPU oder Grafikkarte. Bei „Versand möglich“ zählen die Versandkosten (Standard
-6,50 €) statt der Fahrt, wenn sie günstiger sind. In der Liste stehen „Einzelteil“, „Bundle“ und „Versand“, unvollständige PCs tragen etwa „ohne GPU“, der Filter „Einzelteile
+6,50 €) statt der Fahrt, wenn sie günstiger sind. In der Liste stehen „Einzelteil“, „Bundle“ und „Versand“, unvollständige PCs tragen etwa „ohne GPU“, Anzeigen mit Originalverpackung, Rechnung oder Restgarantie grün „OVP ·
+Rechnung · Garantie“ (verneinte Angaben wie „ohne OVP“ zählen nicht). Wird so ein Einzelteil gekauft, steht das gleich als Zustand
+im Bestand und damit im Inserat, der Filter „Einzelteile
 und Bundles“ zeigt nur diese. Abschalten lässt sich die Suche unter Einstellungen → Suche.
 
 **Suchaufträge**: Unter Einstellungen → Suchaufträge stehen gesuchte Teile mit Höchstpreis, etwa „RTX 3080“ bis 500 €. Neue

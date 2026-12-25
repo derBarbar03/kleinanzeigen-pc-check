@@ -634,6 +634,11 @@ impl App {
                                 if a.versand {
                                     ui.label(RichText::new("Versand").small().color(theme::TEXT_MUTED)).on_hover_text("Versand möglich: zählt Versandkosten statt Fahrt, wenn günstiger");
                                 }
+                                // OVP, Rechnung, Restgarantie: mehr Wert beim Weiterverkauf
+                                let belege: Vec<&str> = a.extraction.flags.extras.iter().map(String::as_str).filter(|x| matches!(*x, "OVP" | "Rechnung" | "Garantie")).collect();
+                                if !belege.is_empty() {
+                                    ui.label(RichText::new(belege.join(" · ")).small().color(GREEN)).on_hover_text("Steigert den Wiederverkaufswert");
+                                }
                                 if let Some(n) = &notiz {
                                     ui.label(RichText::new(n).small().color(theme::YELLOW)).on_hover_text(&a.note);
                                 }

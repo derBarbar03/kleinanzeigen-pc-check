@@ -141,6 +141,24 @@ static EXTRAS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     ]
 });
 
+/// Originalverpackung, Rechnung, Restgarantie. "Keine Garantie" steht in fast jeder Privatanzeige,
+/// deshalb bei Garantie nur eindeutige Wendungen.
+const BELEGE: [(&str, &[&str]); 3] = [
+    ("OVP", &["ovp", "originalverpackung", "original verpackung", "originalkarton"]),
+    ("Rechnung", &["rechnung", "kaufbeleg", "kaufquittung"]),
+    ("Garantie", &["restgarantie", "garantie bis", "noch garantie", "garantie noch", "herstellergarantie", "garantie vorhanden"]),
+];
+
+/// Kommt das Wort als Wortanfang vor, ohne "ohne", "kein" oder "nicht" kurz davor?
+fn belegt(text: &str, wort: &str) -> bool {
+    text.match_indices(wort).any(|(i, _)| {
+        let davor = &text[..i];
+        let wortanfang = davor.chars().last().is_none_or(|c| !c.is_alphanumeric());
+        let nah: String = davor.chars().rev().take(14).collect::<Vec<_>>().into_iter().rev().collect();
+        wortanfang && !["ohne", "kein", "nicht"].iter().any(|n| nah.contains(n))
+    })
+}
+
 /// Wörter, die nach "ohne"/"kein" eine Kategorie bezeichnen.
 fn absent_category(word: &str) -> Option<Category> {
     let w = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '.');
@@ -244,6 +262,12 @@ pub fn flags(title: &Doc, desc: &Doc) -> Flags {
     }
     for (name, rx) in EXTRAS.iter() {
         if rx.is_match(&full) {
+            f.extras.push(name.to_string());
+        }
+    }
+    // Verpackung und Belege: beim Weiterverkauf einzelner Teile bares Geld wert. Verneinungen zählen nicht
+    for (name, woerter) in BELEGE {
+        if woerter.iter().any(|w| belegt(&full, w)) {
             f.extras.push(name.to_string());
         }
     }
