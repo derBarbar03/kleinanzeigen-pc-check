@@ -54,7 +54,7 @@ Wiederverkauf. „eBay“ öffnet die verkauften Angebote zum Teil, „KA“ die
 Angebot mehr als 15 % über dem Marktwert, steht daneben gelb „über Markt“. Neben dem Marktwert steht, wie er sich seit dem Kauf bewegt hat,
 fallend gelb: dann lieber bald verkaufen. Verkaufte Teile bekommen den Kanal (Kleinanzeigen, eBay, anderswo), die Suche über der
 Liste findet Teile und Käufe, Strg+F springt hinein. „Als CSV“ speichert den ganzen Bestand für Excel. Die Auswahl über der Liste zeigt offene Teile, nur Lager, nur inserierte, lange
-inserierte (ab 21 Tagen), verkaufte oder alles. Gespeichert wird
+inserierte (ab 21 Tagen), verkaufte oder alles. Die Seitenleiste zählt Teile im Lager, inserierte und lange inserierte. Gespeichert wird
 in `bestand.json` im Datenordner, vor dem ersten Speichern eines Tages liegt der alte Stand als Sicherung in `sicherung/`, die
 letzten 14 Tage bleiben.
 

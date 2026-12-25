@@ -441,6 +441,20 @@ impl App {
         if gemerkt > 0 {
             count(ui, gemerkt, "gemerkt", theme::PRESENT);
         }
+        // Bestand auf einen Blick: was liegt, was ist inseriert, was wartet zu lange
+        let (lager, inseriert, lange) = self.bestand.lage(chrono::Utc::now().timestamp());
+        if lager + inseriert > 0 {
+            ui.add_space(8.0);
+            if lager > 0 {
+                count(ui, lager, "im Lager", theme::TEXT);
+            }
+            if inseriert > 0 {
+                count(ui, inseriert, "inseriert", BLUE);
+            }
+            if lange > 0 {
+                count(ui, lange, "lange inseriert", theme::YELLOW);
+            }
+        }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(12.0);
             ui.horizontal_wrapped(|ui| {

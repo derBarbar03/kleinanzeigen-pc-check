@@ -377,6 +377,16 @@ impl Bestand {
         id
     }
 
+    /// Für die Seitenleiste: Teile im Lager, inseriert und davon lange inseriert
+    pub fn lage(&self, jetzt: i64) -> (usize, usize, usize) {
+        let teile = || self.kaeufe.iter().flat_map(|k| k.teile.iter());
+        (
+            teile().filter(|t| t.status == Status::Lager).count(),
+            teile().filter(|t| t.status == Status::Inseriert).count(),
+            teile().filter(|t| t.tage_inseriert(jetzt).is_some_and(|d| d >= LANGE_INSERIERT_TAGE)).count(),
+        )
+    }
+
     pub fn summe(&self) -> Summe {
         let mut s = Summe::default();
         let mut tage = Vec::new();
@@ -632,7 +642,7 @@ pub fn csv(b: &Bestand) -> String {
     let datum = |t: Option<i64>| {
         t.and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y").to_string()).unwrap_or_default()
     };
-    let mut out = String::from("\u{feff}Kauf;Kaufdatum;Kaufpreis €;Fahrt €;Teil;Kategorie;Schätzung €;Status;Angebot €;Erlös €;Kosten €;Verkauft am\r\n");
+    let mut out = String::from("\u{feff}Kauf;Kaufdatum;Kaufpreis €;Fahrt €;Teil;Kategorie;Zustand;Marktwert beim Kauf €;Marktwert €;Status;Angebot €;Erlös €;Kosten €;Verkauft am;Kanal\r\n");
     for k in &b.kaeufe {
         for t in &k.teile {
             let zeile = [
@@ -642,12 +652,15 @@ pub fn csv(b: &Bestand) -> String {
                 zahl(Some(k.fahrt)),
                 feld(&t.name),
                 t.kategorie.map(|c| c.name().to_string()).unwrap_or_default(),
+                feld(&t.zustand),
+                zahl(t.wert_kauf),
                 zahl(t.schaetzung),
                 t.status.name().to_string(),
                 zahl(t.angebot),
                 zahl(t.erloes),
                 zahl(Some(t.kosten)),
                 datum(t.verkauft_am),
+                if t.status == Status::Verkauft { t.kanal.name().to_string() } else { String::new() },
             ];
             out.push_str(&zeile.join(";"));
             out.push_str("\r\n");
@@ -936,6 +949,9 @@ mod tests {
         assert_eq!(geladen.naechste_id, 1);
         let c = csv(&geladen);
         assert!(c.lines().nth(1).unwrap().starts_with("\"PC; \"\"alt\"\"\";"), "{c}");
+        let einfach = csv(&Bestand { kaeufe: vec![Kauf { titel: "PC".into(), teile: vec![teil("RAM", 30.0, Status::Verkauft, Some(30.0))], ..Default::default() }], naechste_id: 0 });
+        assert_eq!(einfach.lines().next().unwrap().split(';').count(), einfach.lines().nth(1).unwrap().split(';').count(), "gleich viele Spalten");
+        assert!(einfach.lines().nth(1).unwrap().ends_with(";Kleinanzeigen"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
