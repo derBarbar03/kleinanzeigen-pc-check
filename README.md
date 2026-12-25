@@ -69,6 +69,9 @@ letzten 14 Tage bleiben.
 Anzeigen, in denen alle Wörter vorkommen und die nicht mehr kosten, kommen als Meldung über Windows und Telegram, mit Ruhezeit und
 Ausschlusswörtern wie bei Deals. Der Filter „Suchaufträge“ zeigt alle Treffer.
 
+**Schon im Lager**: Liegen Teile derselben Kategorie noch offen im Bestand, nennt die Detailansicht sie, gelb, wenn es dasselbe
+Modell ist: So stapeln sich nicht dieselben schwer verkäuflichen Teile.
+
 **Verhandeln**: Die Detailansicht zeigt, wie viel man höchstens bieten sollte, damit nach Fahrt und Kosten je Teil der
 Mindestgewinn aus den Deal-Einstellungen bleibt. „Nachricht kopieren“ legt eine freundliche Anfrage mit Angebot in die
 Zwischenablage: bei VB 90 % vom Preis, sonst der Preis, nie mehr als das Höchstgebot.

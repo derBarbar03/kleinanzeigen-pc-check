@@ -455,6 +455,25 @@ impl Bestand {
         )
     }
 
+    /// Offene Teile im Bestand je Kategorie der Anzeige: (Kategorie, Anzahl, davon gleiches Modell).
+    /// Hilft beim Kauf, nicht dasselbe Teil immer wieder einzulagern.
+    pub fn schon_im_lager(&self, a: &AdRecord) -> Vec<(Category, usize, usize)> {
+        let mut out: Vec<(Category, usize, usize)> = Vec::new();
+        let offen: Vec<&Teil> = self.kaeufe.iter().filter(|k| k.anzeige_id.is_empty() || k.anzeige_id != a.id).flat_map(|k| k.teile.iter()).filter(|t| t.status.offen()).collect();
+        for p in &a.valuation.parts {
+            if out.iter().any(|(c, _, _)| *c == p.category) {
+                continue;
+            }
+            let gleiche_kategorie: Vec<&&Teil> = offen.iter().filter(|t| t.kategorie == Some(p.category)).collect();
+            if gleiche_kategorie.is_empty() {
+                continue;
+            }
+            let modell = gleiche_kategorie.iter().filter(|t| t.name.replace(" (nicht genau genannt)", "") == p.label).count();
+            out.push((p.category, gleiche_kategorie.len(), modell));
+        }
+        out
+    }
+
     pub fn summe(&self) -> Summe {
         let mut s = Summe::default();
         let mut tage = Vec::new();
@@ -846,6 +865,33 @@ mod tests {
         assert_eq!(m[0], ("2026-12".to_string(), 2, 80.0));
         assert_eq!(m.len(), 3);
         assert_eq!(jahr(&b, "2026"), (3, 180.0));
+    }
+
+    #[test]
+    fn schon_im_lager_zaehlt() {
+        let pv = |c: Category, label: &str| PartValue {
+            category: c,
+            label: label.into(),
+            origin: Origin::Listed,
+            value: Some(100.0),
+            source: String::new(),
+            detail: String::new(),
+            note: None,
+            evidence: String::new(),
+            query: None,
+            ka_url: None,
+            ebay_url: None,
+            gh_url: None,
+            stale: false,
+        };
+        let mut a = AdRecord { id: "neu".into(), ..Default::default() };
+        a.valuation.parts = vec![pv(Category::Gpu, "RTX 3060"), pv(Category::Cpu, "Ryzen 5 5600")];
+        let gpu = |name: &str, st: Status| Teil { kategorie: Some(Category::Gpu), name: name.into(), status: st, ..Default::default() };
+        let b = Bestand {
+            kaeufe: vec![Kauf { anzeige_id: "alt".into(), teile: vec![gpu("RTX 3060", Status::Lager), gpu("RTX 2060", Status::Inseriert), gpu("RTX 3060", Status::Verkauft)], ..Default::default() }],
+            naechste_id: 0,
+        };
+        assert_eq!(b.schon_im_lager(&a), vec![(Category::Gpu, 2, 1)], "verkaufte zählen nicht, CPU nicht im Lager");
     }
 
     #[test]

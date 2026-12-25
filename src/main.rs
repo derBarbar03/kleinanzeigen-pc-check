@@ -1237,6 +1237,17 @@ impl App {
                     }
                 });
             }
+            // Schon im Lager? Vorsicht, wenn sich dieselben Teile stapeln
+            let lager = self.bestand.schon_im_lager(&a);
+            if !lager.is_empty() {
+                let teile: Vec<String> = lager
+                    .iter()
+                    .map(|(c, n, gleich)| if *gleich > 0 { format!("{n}× {} (davon {gleich}× dasselbe Modell)", c.name()) } else { format!("{n}× {}", c.name()) })
+                    .collect();
+                let gleich = lager.iter().any(|(_, _, g)| *g > 0);
+                ui.label(RichText::new(format!("Schon im Lager: {}", teile.join(", "))).color(if gleich { theme::YELLOW } else { theme::TEXT_MUTED }))
+                    .on_hover_text("Offene Teile im Bestand in den Kategorien dieser Anzeige");
+            }
             // Lohnt sich das Ausschlachten? Nach Kosten je Teil, dazu was nicht eingerechnet ist
             if let Some(e) = bestand::einzelverkauf(&a.valuation, self.settings.verkauf_kosten) {
                 if e.teile > 0 && (self.settings.verkauf_kosten > 0.0 || e.zubrot > 0.0) {
