@@ -75,7 +75,7 @@ spart, und jedes Teil mit Marktwert zählt, nicht nur CPU oder Grafikkarte. Bei 
 6,50 €) statt der Fahrt, wenn sie günstiger sind. In der Liste stehen „Einzelteil“, „Bundle“ und „Versand“, unvollständige PCs tragen etwa „ohne GPU“, Anzeigen mit Originalverpackung, Rechnung oder Restgarantie grün „OVP ·
 Rechnung · Garantie“ (verneinte Angaben wie „ohne OVP“ zählen nicht). Wird so ein Einzelteil gekauft, steht das gleich als Zustand
 im Bestand und damit im Inserat, der Filter „Einzelteile
-und Bundles“ zeigt nur diese. Abschalten lässt sich die Suche unter Einstellungen → Suche.
+und Bundles“ zeigt nur diese, die Auswahl daneben nur Anzeigen mit einer Teileart, etwa nur Grafikkarten. Abschalten lässt sich die Suche unter Einstellungen → Suche.
 
 **Vorsicht bei Schnäppchen**: Liegt der Preis unter 35 % des Marktwerts, steht in Liste und Detailansicht gelb „Vorsicht“, Windows-
 und Telegram-Meldungen sagen es dazu. Gerade bei Grafikkarten sind solche Anzeigen oft Betrug, defekt oder verkappte Tauschangebote,

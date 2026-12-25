@@ -136,6 +136,8 @@ struct App {
     market: Arc<MarketService>,
     tab: Tab,
     filter: Filter,
+    /// Nur Anzeigen mit dieser Teileart, etwa nur Grafikkarten
+    teil_art: Option<pc_check::model::Category>,
     sort: Sort,
     search: String,
     status: String,
@@ -217,6 +219,7 @@ impl App {
             market,
             tab: Tab::Ads,
             filter: Filter::All,
+            teil_art: None,
             sort: Sort::Newest,
             search: String::new(),
             status: "Bereit".into(),
@@ -373,6 +376,7 @@ impl App {
                 Filter::Priced => a.price.is_some() && a.valuation.possible > 0.0,
                 Filter::Complete => a.extraction.flags.complete_pc,
             })
+            .filter(|a| self.teil_art.is_none_or(|c| a.extraction.has(c)))
             .filter(|a| q.is_empty() || a.title.to_lowercase().contains(&q) || a.description.to_lowercase().contains(&q))
             .collect();
         let num = |x: Option<f64>, default: f64| x.unwrap_or(default);
@@ -501,6 +505,21 @@ impl App {
             egui::ComboBox::from_id_salt("filter").selected_text(self.filter.name()).show_ui(ui, |ui| {
                 for f in Filter::ALL {
                     ui.selectable_value(&mut self.filter, f, f.name());
+                }
+            });
+            // Teileart: etwa nur Anzeigen mit Grafikkarte, für die Jagd nach Einzelteilen
+            let art_text = self.teil_art.map(|c| c.name()).unwrap_or("Alle Teile");
+            egui::ComboBox::from_id_salt("teil_art").selected_text(art_text).show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.teil_art, None, "Alle Teile");
+                for c in [
+                    pc_check::model::Category::Gpu,
+                    pc_check::model::Category::Cpu,
+                    pc_check::model::Category::Mainboard,
+                    pc_check::model::Category::Ram,
+                    pc_check::model::Category::Storage,
+                    pc_check::model::Category::Psu,
+                ] {
+                    ui.selectable_value(&mut self.teil_art, Some(c), c.name());
                 }
             });
             egui::ComboBox::from_id_salt("sort").selected_text(self.sort.name()).show_ui(ui, |ui| {
