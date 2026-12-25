@@ -100,6 +100,8 @@ pub struct Teil {
     pub wert_kauf: Option<f64>,
     /// Verkauft, aber noch nicht versendet oder abgeholt
     pub uebergabe_offen: bool,
+    /// Einzelheiten zum Marktwert, etwa "Kleinanzeigen 110 € · 11 Angebote · 85–150 €"
+    pub marktdetail: String,
 }
 
 /// Ab so vielen Tagen im Inserat lohnt es sich, den Preis zu senken
@@ -272,6 +274,7 @@ pub fn marktwerte_uebernehmen(kauf: &mut Kauf, a: &AdRecord) -> usize {
         let treffer = a.valuation.parts.iter().find(|p| Some(p.category) == t.kategorie && p.label == name);
         if let (Some(p), Some(wert)) = (treffer, treffer.and_then(|p| p.value)) {
             t.quelle = p.source.clone();
+            t.marktdetail = p.detail.clone();
             if t.schaetzung != Some(wert) {
                 t.marktwert_setzen(wert);
                 n += 1;
@@ -426,6 +429,7 @@ impl Bestand {
                 link: p.ebay_url.clone(),
                 ka_link: p.ka_url.clone(),
                 quelle: p.source.clone(),
+                marktdetail: p.detail.clone(),
                 ..Default::default()
             });
         }

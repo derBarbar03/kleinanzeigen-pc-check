@@ -44,7 +44,8 @@ erlöst, Gewinn bisher, Wert im Lager, verkaufte und offene Teile und wie viele 
 „Inseriert“ schlägt einen glatten Preis aus dem Marktwert vor und zählt die Tage im Inserat, ab 21 Tagen gelb als Hinweis, den
 Preis zu senken. „Verkauft“ belegt Datum, Erlös (Angebot oder glatter Marktwert) und die Kosten je Teil aus den Einstellungen vor.
 „Marktwerte abfragen“ holt für die offenen Teile eines Kaufs aktuelle Marktwerte wie unter „Text prüfen“, auch für Käufe von
-Hand, und ergänzt bei Teilen von Hand die erkannte Kategorie. Beim Darüberfahren über den Marktwert steht, woher er kommt. Sind CPU und Mainboard
+Hand, und ergänzt bei Teilen von Hand die erkannte Kategorie. Beim Darüberfahren über den Marktwert steht, woher er kommt, der Wert beim Kauf und die Spanne mit der Zahl der Angebote, etwa
+„11 Angebote · 150–200 €“. Sind CPU und Mainboard
 eines Kaufs noch offen, kopiert „Aufrüstkit“ ein gemeinsames Inserat für CPU, Mainboard und RAM mit Gesamtpreis. Frei zusammenstellen
 geht mit den Haken vor den Teilen, auch über mehrere Käufe hinweg, etwa für einen PC aus dem Lager: „Paket-Inserat kopieren“ oben
 nimmt alle gewählten Teile mit Gesamtpreis. Je Kauf steht die

@@ -41,6 +41,7 @@ struct Marktwert {
     link: Option<String>,
     ka_link: Option<String>,
     quelle: String,
+    detail: String,
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -298,6 +299,7 @@ impl App {
                             n += usize::from(t.schaetzung != Some(w));
                             t.marktwert_setzen(w);
                             t.quelle = m.quelle;
+                            t.marktdetail = m.detail;
                         }
                         if t.kategorie.is_none() {
                             t.kategorie = m.kategorie;
@@ -924,8 +926,13 @@ impl App {
                                     if let Some(w) = t.wert_kauf {
                                         hinweis.push(format!("beim Kauf {}", euro(w)));
                                     }
-                                    if !hinweis.is_empty() {
-                                        r.on_hover_text(hinweis.join(" · "));
+                                    let mut text = hinweis.join(" · ");
+                                    // Spanne und Zahl der Angebote: zum Einordnen des eigenen Preises
+                                    if !t.marktdetail.trim().is_empty() {
+                                        text.push_str(&format!("\n{}", t.marktdetail.trim()));
+                                    }
+                                    if !text.is_empty() {
+                                        r.on_hover_text(text);
                                     }
                                     // Marktwert seit dem Kauf gefallen oder gestiegen: fällt er, lieber bald verkaufen
                                     if let Some(p) = t.trend().filter(|_| t.status.offen()) {
@@ -1122,6 +1129,7 @@ impl App {
                             link: p.and_then(|p| p.ebay_url.clone()),
                             ka_link: p.and_then(|p| p.ka_url.clone()),
                             quelle: p.map(|p| p.source.clone()).unwrap_or_default(),
+                            detail: p.map(|p| p.detail.clone()).unwrap_or_default(),
                         }
                     })
                     .collect();
