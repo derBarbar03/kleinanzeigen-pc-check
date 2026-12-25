@@ -161,6 +161,8 @@ struct App {
     bestand: Bestand,
     /// Welche Teile die Bestandsseite zeigt
     bestand_ansicht: bestand::Ansicht,
+    /// Suche im Bestand nach Teil oder Kauf
+    bestand_suche: String,
     /// Kauf, dessen Entfernen noch bestätigt werden muss
     kauf_entfernen: Option<u64>,
     /// Laufende Abfrage von Marktwerten für Teile im Bestand: Teil-ID, Wert, eBay-Link, Quelle
@@ -222,6 +224,7 @@ impl App {
             fenstertitel: String::new(),
             bestand: Bestand::laden(&data_dir()),
             bestand_ansicht: bestand::Ansicht::Offen,
+            bestand_suche: String::new(),
             kauf_entfernen: None,
             wert_rx: None,
         }
@@ -279,7 +282,7 @@ impl App {
                     if let Some(t) = self.bestand.kaeufe.iter_mut().flat_map(|k| k.teile.iter_mut()).find(|t| t.id == id) {
                         if let Some(w) = wert {
                             n += usize::from(t.schaetzung != Some(w));
-                            t.schaetzung = Some(w);
+                            t.marktwert_setzen(w);
                             t.quelle = quelle;
                         }
                         if t.link.is_none() {
@@ -703,6 +706,13 @@ impl App {
                     ui.selectable_value(&mut self.bestand_ansicht, a, a.name());
                 }
             });
+            let suche = ui.add(egui::TextEdit::singleline(&mut self.bestand_suche).hint_text("Teil suchen · Strg+F").desired_width(200.0));
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+                suche.request_focus();
+            }
+            if (suche.has_focus() || suche.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.bestand_suche.clear();
+            }
         });
         ui.add_space(10.0);
         if self.bestand.kaeufe.is_empty() {
@@ -718,6 +728,11 @@ impl App {
         let fuss = self.settings.inserat_fuss.clone();
         let verkauf_kosten = self.settings.verkauf_kosten;
         let ansicht = self.bestand_ansicht;
+        let such = self.bestand_suche.trim().to_lowercase();
+        // Teil passt zu Ansicht und Suche. Passt der Kauf selbst zur Suche, zählen alle seine Teile der Ansicht
+        let teil_passt = |k: &bestand::Kauf, t: &bestand::Teil| {
+            ansicht.zeigt(t, jetzt) && (such.is_empty() || t.name.to_lowercase().contains(&such) || k.titel.to_lowercase().contains(&such))
+        };
         let anzeigen = &self.ads;
         let wert_laeuft = self.wert_rx.is_some();
         let mut abfragen: Vec<(u64, Option<pc_check::model::Category>, String)> = Vec::new();
@@ -729,7 +744,13 @@ impl App {
         }
         let mut frage = self.kauf_entfernen;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            for k in self.bestand.kaeufe.iter_mut().rev().filter(|k| ansicht.zeigt_kauf(k, jetzt)) {
+            for k in self.bestand.kaeufe.iter_mut().rev().filter(|k| {
+                if such.is_empty() {
+                    ansicht.zeigt_kauf(k, jetzt)
+                } else {
+                    k.teile.iter().any(|t| teil_passt(k, t)) || (k.teile.is_empty() && k.titel.to_lowercase().contains(&such))
+                }
+            }) {
                 egui::Frame::new().fill(theme::CARD).stroke(egui::Stroke::new(1.0, theme::BORDER)).corner_radius(theme::RADIUS).inner_margin(12).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.push_id(k.id, |ui| {
@@ -797,16 +818,37 @@ impl App {
                             }
                             ui.end_row();
                             let mut weg = None;
-                            for t in k.teile.iter_mut().filter(|t| ansicht.zeigt(t, jetzt)) {
+                            let zeigen: Vec<bool> = k.teile.iter().map(|t| teil_passt(k, t)).collect();
+                            for (t, _) in k.teile.iter_mut().zip(zeigen).filter(|(_, z)| *z) {
                                 geaendert |= ui.add(egui::TextEdit::singleline(&mut t.name).id_salt(("teil", t.id)).min_size(egui::vec2(260.0, 0.0)).desired_width(260.0)).changed();
                                 geaendert |= ui
                                     .add(egui::TextEdit::singleline(&mut t.zustand).id_salt(("zustand", t.id)).min_size(egui::vec2(150.0, 0.0)).desired_width(150.0).hint_text("fürs Inserat"))
                                     .changed();
-                                let r = euro_optional_r(ui, &mut t.schaetzung);
-                                geaendert |= r.changed();
-                                if !t.quelle.is_empty() {
-                                    r.on_hover_text(format!("Marktwert aus {}", t.quelle));
-                                }
+                                ui.horizontal(|ui| {
+                                    let r = euro_optional_r(ui, &mut t.schaetzung);
+                                    if r.changed() {
+                                        geaendert = true;
+                                        // Von Hand eingetragen: erster Wert gilt als Wert beim Kauf
+                                        if t.wert_kauf.is_none() {
+                                            t.wert_kauf = t.schaetzung;
+                                        }
+                                    }
+                                    let mut hinweis = Vec::new();
+                                    if !t.quelle.is_empty() {
+                                        hinweis.push(format!("Marktwert aus {}", t.quelle));
+                                    }
+                                    if let Some(w) = t.wert_kauf {
+                                        hinweis.push(format!("beim Kauf {}", euro(w)));
+                                    }
+                                    if !hinweis.is_empty() {
+                                        r.on_hover_text(hinweis.join(" · "));
+                                    }
+                                    // Marktwert seit dem Kauf gefallen oder gestiegen: fällt er, lieber bald verkaufen
+                                    if let Some(p) = t.trend().filter(|_| t.status.offen()) {
+                                        ui.label(RichText::new(format!("{p:+.0} %")).small().color(if p < 0.0 { theme::YELLOW } else { GREEN }))
+                                            .on_hover_text("Veränderung des Marktwerts seit dem Kauf");
+                                    }
+                                });
                                 ui.horizontal(|ui| {
                                     let mut neu = t.status;
                                     egui::ComboBox::from_id_salt(("status", t.id)).width(100.0).selected_text(t.status.name()).show_ui(ui, |ui| {
@@ -818,6 +860,13 @@ impl App {
                                         // Inseriert und Verkauft belegen Preis, Datum und Kosten vor, ändern lässt sich alles
                                         t.status_setzen(neu, jetzt, verkauf_kosten);
                                         geaendert = true;
+                                    }
+                                    if t.status == Status::Verkauft {
+                                        egui::ComboBox::from_id_salt(("kanal", t.id)).width(110.0).selected_text(t.kanal.name()).show_ui(ui, |ui| {
+                                            for k in bestand::Kanal::ALLE {
+                                                geaendert |= ui.selectable_value(&mut t.kanal, k, k.name()).changed();
+                                            }
+                                        });
                                     }
                                     if let Some(tage) = t.tage_inseriert(jetzt) {
                                         let lange = tage >= bestand::LANGE_INSERIERT_TAGE;
@@ -873,22 +922,26 @@ impl App {
                 ui.add_space(10.0);
                 theme::section_title(ui, "Verkäufe", self.accent);
                 let dieses = chrono::Local::now().format("%Y").to_string();
-                let (n, umsatz) = bestand::jahr(&self.bestand, &dieses);
-                let nah = n * 10 >= bestand::MELDEGRENZE_VERKAEUFE * 8 || umsatz >= bestand::MELDEGRENZE_UMSATZ * 0.8;
-                ui.label(
-                    RichText::new(format!(
-                        "{dieses}: {n} von {} Verkäufen · {} von {} Umsatz",
-                        bestand::MELDEGRENZE_VERKAEUFE,
-                        euro(umsatz),
-                        euro(bestand::MELDEGRENZE_UMSATZ)
-                    ))
-                    .color(if nah { theme::YELLOW } else { theme::TEXT }),
-                )
-                .on_hover_text(
-                    "Plattformen wie Kleinanzeigen und eBay melden Verkäufer ab 30 Verkäufen oder 2.000 € Umsatz im Kalenderjahr an das \
-                     Finanzamt (Plattformen-Steuertransparenzgesetz). Die Grenze gilt je Plattform. Gezählt wird hier nur, was im Bestand steht. \
-                     Keine Steuerberatung.",
-                );
+                // Die Meldegrenze gilt je Plattform, also je Kanal zählen
+                for (kanal, n, umsatz) in bestand::jahr_je_kanal(&self.bestand, &dieses) {
+                    let nah = n * 10 >= bestand::MELDEGRENZE_VERKAEUFE * 8 || umsatz >= bestand::MELDEGRENZE_UMSATZ * 0.8;
+                    let text = if kanal == bestand::Kanal::Andere {
+                        format!("{dieses} · {}: {n} Verkäufe · {} Umsatz", kanal.name(), euro(umsatz))
+                    } else {
+                        format!(
+                            "{dieses} · {}: {n} von {} Verkäufen · {} von {} Umsatz",
+                            kanal.name(),
+                            bestand::MELDEGRENZE_VERKAEUFE,
+                            euro(umsatz),
+                            euro(bestand::MELDEGRENZE_UMSATZ)
+                        )
+                    };
+                    ui.label(RichText::new(text).color(if nah && kanal != bestand::Kanal::Andere { theme::YELLOW } else { theme::TEXT })).on_hover_text(
+                        "Plattformen wie Kleinanzeigen und eBay melden Verkäufer ab 30 Verkäufen oder 2.000 € Umsatz im Kalenderjahr an das \
+                         Finanzamt (Plattformen-Steuertransparenzgesetz). Die Grenze gilt je Plattform. Gezählt wird hier nur, was im Bestand steht. \
+                         Keine Steuerberatung.",
+                    );
+                }
                 egui::Grid::new("monate").num_columns(3).spacing([24.0, 2.0]).show(ui, |ui| {
                     for (monat, anzahl, summe) in monate.iter().take(12) {
                         ui.label(RichText::new(monat).color(theme::TEXT_MUTED));

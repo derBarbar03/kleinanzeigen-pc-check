@@ -37,6 +37,27 @@ impl Status {
     }
 }
 
+/// Wo ein Teil verkauft wurde. Die Meldegrenze an das Finanzamt gilt je Plattform.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Kanal {
+    #[default]
+    Kleinanzeigen,
+    Ebay,
+    Andere,
+}
+
+impl Kanal {
+    pub const ALLE: [Kanal; 3] = [Kanal::Kleinanzeigen, Kanal::Ebay, Kanal::Andere];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Kanal::Kleinanzeigen => "Kleinanzeigen",
+            Kanal::Ebay => "eBay",
+            Kanal::Andere => "Anderswo",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Teil {
@@ -64,6 +85,10 @@ pub struct Teil {
     pub ka_link: Option<String>,
     /// Zustand fürs Inserat, etwa "mit OVP und Rechnung"
     pub zustand: String,
+    /// Verkauft über
+    pub kanal: Kanal,
+    /// Marktwert zum Zeitpunkt des Kaufs, zum Vergleich mit dem heutigen
+    pub wert_kauf: Option<f64>,
 }
 
 /// Ab so vielen Tagen im Inserat lohnt es sich, den Preis zu senken
@@ -99,6 +124,19 @@ impl Teil {
                 self.inseriert_am = None;
             }
         }
+    }
+
+    /// Neuen Marktwert setzen. Der erste bekannte Wert bleibt als Wert beim Kauf stehen.
+    pub fn marktwert_setzen(&mut self, wert: f64) {
+        self.wert_kauf.get_or_insert(wert);
+        self.schaetzung = Some(wert);
+    }
+
+    /// Veränderung des Marktwerts seit dem Kauf in Prozent, nur wenn er sich spürbar bewegt hat
+    pub fn trend(&self) -> Option<f64> {
+        let (alt, neu) = (self.wert_kauf.filter(|w| *w > 0.0)?, self.schaetzung?);
+        let p = (neu / alt - 1.0) * 100.0;
+        (p.abs() >= 1.0).then_some(p)
     }
 
     /// Angebot liegt mehr als 15 % über dem Marktwert: Preis vermutlich zu hoch
@@ -170,7 +208,7 @@ pub fn marktwerte_uebernehmen(kauf: &mut Kauf, a: &AdRecord) -> usize {
         if let (Some(p), Some(wert)) = (treffer, treffer.and_then(|p| p.value)) {
             t.quelle = p.source.clone();
             if t.schaetzung != Some(wert) {
-                t.schaetzung = Some(wert);
+                t.marktwert_setzen(wert);
                 n += 1;
             }
         }
@@ -317,6 +355,7 @@ impl Bestand {
                 kategorie: Some(p.category),
                 name,
                 schaetzung: p.value,
+                wert_kauf: p.value,
                 link: p.ebay_url.clone(),
                 ka_link: p.ka_url.clone(),
                 quelle: p.source.clone(),
@@ -564,6 +603,20 @@ pub fn monate(b: &Bestand) -> Vec<(String, usize, f64)> {
     m.into_iter().rev().map(|(k, (n, u))| (k, n, u)).collect()
 }
 
+/// Verkäufe und Umsatz in einem Kalenderjahr je Kanal, nur Kanäle mit Verkäufen
+pub fn jahr_je_kanal(b: &Bestand, jahr: &str) -> Vec<(Kanal, usize, f64)> {
+    let mut m: std::collections::BTreeMap<Kanal, (usize, f64)> = std::collections::BTreeMap::new();
+    for t in b.kaeufe.iter().flat_map(|k| k.teile.iter()).filter(|t| t.status == Status::Verkauft) {
+        let im_jahr = t.verkauft_am.and_then(|s| chrono::DateTime::from_timestamp(s, 0)).is_some_and(|d| d.with_timezone(&chrono::Local).format("%Y").to_string() == jahr);
+        if im_jahr {
+            let e = m.entry(t.kanal).or_default();
+            e.0 += 1;
+            e.1 += t.erloes.unwrap_or(0.0);
+        }
+    }
+    m.into_iter().map(|(k, (n, u))| (k, n, u)).collect()
+}
+
 /// Verkäufe und Umsatz in einem Kalenderjahr, etwa "2026"
 pub fn jahr(b: &Bestand, jahr: &str) -> (usize, f64) {
     monate(b).iter().filter(|(m, _, _)| m.starts_with(jahr)).fold((0, 0.0), |(n, u), (_, mn, mu)| (n + mn, u + mu))
@@ -693,6 +746,22 @@ mod tests {
         assert_eq!(m[0], ("2026-12".to_string(), 2, 80.0));
         assert_eq!(m.len(), 3);
         assert_eq!(jahr(&b, "2026"), (3, 180.0));
+    }
+
+    #[test]
+    fn kanal_und_trend() {
+        let zeit = chrono::NaiveDate::from_ymd_opt(2026, 6, 1).unwrap().and_hms_opt(12, 0, 0).unwrap().and_local_timezone(chrono::Local).unwrap().timestamp();
+        let v = |k: Kanal, e: f64| Teil { status: Status::Verkauft, kanal: k, erloes: Some(e), verkauft_am: Some(zeit), ..Default::default() };
+        let b = Bestand { kaeufe: vec![Kauf { teile: vec![v(Kanal::Ebay, 50.0), v(Kanal::Kleinanzeigen, 20.0), v(Kanal::Ebay, 30.0)], ..Default::default() }], naechste_id: 0 };
+        assert_eq!(jahr_je_kanal(&b, "2026"), vec![(Kanal::Kleinanzeigen, 1, 20.0), (Kanal::Ebay, 2, 80.0)]);
+        assert!(jahr_je_kanal(&b, "2025").is_empty());
+        let mut t = Teil::default();
+        t.marktwert_setzen(200.0);
+        t.marktwert_setzen(184.0);
+        assert_eq!((t.wert_kauf, t.schaetzung), (Some(200.0), Some(184.0)));
+        assert_eq!(t.trend().map(|p| p.round()), Some(-8.0));
+        t.marktwert_setzen(201.0);
+        assert_eq!(t.trend(), None, "unter 1 % keine Bewegung");
     }
 
     #[test]
