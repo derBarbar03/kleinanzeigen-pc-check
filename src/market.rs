@@ -35,6 +35,22 @@ pub enum Matcher {
     CaseGeneric,
 }
 
+impl Matcher {
+    /// Kategorie des gesuchten Teils, soweit eindeutig
+    pub fn kategorie(&self) -> Option<Category> {
+        match self {
+            Matcher::Key { category, .. } => Some(*category),
+            Matcher::Ram { .. } => Some(Category::Ram),
+            Matcher::Storage { .. } => Some(Category::Storage),
+            Matcher::Chipset(_) | Matcher::Socket(_) => Some(Category::Mainboard),
+            Matcher::Psu { .. } => Some(Category::Psu),
+            Matcher::Aio(_) => Some(Category::Cooler),
+            Matcher::CaseGeneric => Some(Category::Case),
+            Matcher::Tokens(_) => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Query {
     /// Cache-Schlüssel
@@ -81,6 +97,11 @@ pub struct Entry {
     /// eBay-Werte kamen über die eBay-API: Angebotspreise statt Verkäufe
     #[serde(default)]
     pub ebay_api: bool,
+    /// Suchbegriff und Kategorie, für die Seite "Teilepreise"
+    #[serde(default)]
+    pub suche: String,
+    #[serde(default)]
+    pub kategorie: Option<Category>,
     /// Amazon.de: Neupreise je passendem Produkt
     #[serde(default)]
     pub amz: Option<Stats>,
@@ -657,6 +678,11 @@ impl MarketService {
         self.cache.lock().unwrap().insert(key.to_string(), entry);
     }
 
+    /// Alle Einträge des Preis-Caches mit Schlüssel, für die Seite "Teilepreise"
+    pub fn eintraege(&self) -> Vec<(String, Entry)> {
+        self.cache.lock().unwrap().iter().map(|(k, e)| (k.clone(), e.clone())).collect()
+    }
+
     pub fn cache_len(&self) -> usize {
         self.cache.lock().unwrap().len()
     }
@@ -710,6 +736,8 @@ impl MarketService {
         entry.gh_used = s.use_geizhals;
         entry.amz_used = s.use_amazon;
         entry.rules = MATCH_RULES;
+        entry.suche = q.text.clone();
+        entry.kategorie = q.matcher.kategorie();
         if s.use_kleinanzeigen && *self.ka_blocked.lock().unwrap() {
             entry.ka_error = Some("gesperrt".into());
         }

@@ -23,6 +23,7 @@ pub mod net;
 pub mod schutz;
 pub mod store;
 pub mod suchauftrag;
+pub mod teilepreise;
 pub mod text;
 pub mod travel;
 pub mod valuation;

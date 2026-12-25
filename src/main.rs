@@ -27,6 +27,7 @@ use umgebung::theme::{self, BLUE, PROGRESS as GREEN, RED, YELLOW as AMBER};
 enum Tab {
     Ads,
     Bestand,
+    Preise,
     Analyze,
     Settings,
     Log,
@@ -187,6 +188,14 @@ struct App {
     kauf_entfernen: Option<u64>,
     /// Laufende Abfrage von Marktwerten für Teile im Bestand: Teil-ID, Wert, eBay-Link, Quelle
     wert_rx: Option<Receiver<Vec<Marktwert>>>,
+    /// Seite Teilepreise: Zeilen aus dem Preis-Cache, alle paar Sekunden neu gelesen
+    preise: Vec<pc_check::teilepreise::Zeile>,
+    preise_stand: Option<Instant>,
+    preise_suche: String,
+    preise_kategorie: Option<pc_check::model::Category>,
+    preise_sort: usize,
+    /// laufende Abfrage auf der Seite Teilepreise: Ergebnis als Text und gefundener Suchbegriff
+    preise_rx: Option<Receiver<(String, Option<String>)>>,
 }
 
 impl App {
@@ -251,6 +260,12 @@ impl App {
             bestand_geaendert: None,
             kauf_entfernen: None,
             wert_rx: None,
+            preise: Vec::new(),
+            preise_stand: None,
+            preise_suche: String::new(),
+            preise_kategorie: None,
+            preise_sort: 0,
+            preise_rx: None,
         }
     }
 
@@ -297,6 +312,17 @@ impl App {
                 }
                 Event::UrlError(e) => self.url_error = Some(e),
                 Event::Stats(s) => self.stats = s,
+            }
+        }
+        if let Some(rx) = &self.preise_rx {
+            if let Ok((text, gefunden)) = rx.try_recv() {
+                self.status = text;
+                // "rtx 1080" gibt es nicht, gefunden wurde "gtx 1080": Suche anpassen, damit die Zeile zu sehen ist
+                if let Some(g) = gefunden {
+                    self.preise_suche = g;
+                }
+                self.preise_rx = None;
+                self.preise_stand = None;
             }
         }
         if let Some(rx) = &self.wert_rx {
@@ -448,7 +474,7 @@ impl App {
         });
         ui.add_space(14.0);
         ui.spacing_mut().item_spacing.y = 4.0;
-        for (t, name) in [(Tab::Ads, "Anzeigen"), (Tab::Bestand, "Bestand"), (Tab::Analyze, "Text prüfen"), (Tab::Settings, "Einstellungen"), (Tab::Log, "Protokoll")] {
+        for (t, name) in [(Tab::Ads, "Anzeigen"), (Tab::Bestand, "Bestand"), (Tab::Preise, "Teilepreise"), (Tab::Analyze, "Text prüfen"), (Tab::Settings, "Einstellungen"), (Tab::Log, "Protokoll")] {
             if theme::nav_item(ui, self.tab == t, name, self.accent).clicked() {
                 self.tab = t;
             }
@@ -1303,6 +1329,226 @@ impl App {
         }
     }
 
+    /// Seite Teilepreise: alle abgefragten Teile mit Marktwert, durchsuchbar, fehlende per "Abfragen"
+    fn preise_tab(&mut self, ui: &mut egui::Ui) {
+        use pc_check::model::Category;
+        use pc_check::teilepreise::{self as tp, Zeile};
+        const SORT: [&str; 4] = ["Name", "Marktwert", "Zuletzt abgefragt", "Meiste Treffer"];
+        if self.preise_stand.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
+            self.preise = tp::zeilen(&self.market);
+            self.preise_stand = Some(Instant::now());
+        }
+        let laeuft = self.preise_rx.is_some();
+        // (Eingabe, vorhandene Werte verwerfen)
+        let mut abfragen: Option<(String, bool)> = None;
+        ui.horizontal(|ui| {
+            let r = ui.add(egui::TextEdit::singleline(&mut self.preise_suche).hint_text("Teil suchen, etwa gtx 1080").desired_width(240.0));
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.preise_suche.trim().is_empty() && !laeuft {
+                abfragen = Some((self.preise_suche.clone(), false));
+            }
+            let art = self.preise_kategorie.map(|c| c.name()).unwrap_or("Alle Teile");
+            egui::ComboBox::from_id_salt("preise_kat").selected_text(art).show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.preise_kategorie, None, "Alle Teile");
+                for c in Category::ALL {
+                    ui.selectable_value(&mut self.preise_kategorie, Some(c), c.name());
+                }
+            });
+            egui::ComboBox::from_id_salt("preise_sort").selected_text(SORT[self.preise_sort]).show_ui(ui, |ui| {
+                for (i, s) in SORT.iter().enumerate() {
+                    ui.selectable_value(&mut self.preise_sort, i, *s);
+                }
+            });
+            if ui
+                .add_enabled(!laeuft && !self.preise_suche.trim().is_empty(), egui::Button::new("Abfragen"))
+                .on_hover_text("Preise für den Suchbegriff holen: aus dem Speicher, wenn aktuell, sonst frisch von Kleinanzeigen, eBay und den Neupreis-Quellen. Enter geht auch")
+                .clicked()
+            {
+                abfragen = Some((self.preise_suche.clone(), false));
+            }
+            if laeuft {
+                ui.spinner();
+                ui.label(RichText::new("Wird abgefragt …").small().color(theme::TEXT_MUTED));
+            }
+        });
+        let mut rows: Vec<&Zeile> =
+            self.preise.iter().filter(|z| self.preise_kategorie.is_none_or(|c| z.kategorie == Some(c)) && tp::passt(z, &self.preise_suche)).collect();
+        let treffer = |z: &Zeile| z.ka.as_ref().map_or(0, |s| s.n) + z.ebay.as_ref().map_or(0, |s| s.n);
+        match self.preise_sort {
+            1 => rows.sort_by(|a, b| b.wert.unwrap_or(-1.0).total_cmp(&a.wert.unwrap_or(-1.0))),
+            2 => rows.sort_by_key(|z| std::cmp::Reverse(z.stand)),
+            3 => rows.sort_by_key(|z| std::cmp::Reverse(treffer(z))),
+            _ => rows.sort_by_key(|z| z.name.to_lowercase()),
+        }
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(format!(
+                "{} von {} Teilen · Marktwert: Median der passenden Angebote oder Verkäufe ohne Ausreißer, der Wert, mit dem PC-Check rechnet",
+                rows.len(),
+                self.preise.len()
+            ))
+            .small()
+            .color(theme::TEXT_MUTED),
+        );
+        ui.add_space(6.0);
+        if rows.is_empty() {
+            let text = if self.preise.is_empty() {
+                "Noch keine Preise. Sie entstehen beim Bewerten von Anzeigen oder hier mit „Abfragen“.".to_string()
+            } else {
+                format!("Nichts gefunden für „{}“. Enter oder „Abfragen“ holt die Preise.", self.preise_suche.trim())
+            };
+            ui.label(RichText::new(text).color(theme::TEXT_MUTED));
+        } else {
+            let stats = |s: &Option<pc_check::market::Stats>, einheit: &str| match s {
+                Some(s) => {
+                    let mut tip = format!("Median {} · {} {einheit} · {:.0}–{:.0} €", euro(s.median), s.n, s.low, s.high);
+                    // Beispieltreffer der letzten Abfrage, solange die App läuft: zeigt, was gezählt wurde
+                    for (titel, preis) in s.examples.iter().take(6) {
+                        tip.push_str(&format!("\n{} · {}", euro(*preis), titel.chars().take(70).collect::<String>()));
+                    }
+                    (format!("{} · {}", euro(s.median), s.n), tip)
+                }
+                None => ("–".to_string(), "Keine passenden Treffer".to_string()),
+            };
+            let mut neu_abfragen: Option<String> = None;
+            TableBuilder::new(ui)
+                .striped(true)
+                .resizable(true)
+                .sense(egui::Sense::click())
+                .column(Column::initial(190.0).at_least(120.0).clip(true))
+                .column(Column::initial(110.0).clip(true))
+                .column(Column::initial(150.0).clip(true))
+                .column(Column::initial(120.0))
+                .column(Column::initial(120.0))
+                .column(Column::initial(110.0))
+                .column(Column::initial(80.0))
+                .column(Column::remainder().at_least(80.0))
+                .header(22.0, |mut h| {
+                    for (t, tip) in [
+                        ("Teil", ""),
+                        ("Kategorie", ""),
+                        ("Marktwert", "Wert, mit dem PC-Check rechnet, und seine Quelle"),
+                        ("Kleinanzeigen", "Angebote bundesweit: Median · Anzahl"),
+                        ("eBay", "Verkaufte Artikel, oder Angebote über die eBay-API: Median · Anzahl"),
+                        ("Verkauft", "Von PC-Check beobachtete, vermutlich verkaufte Kleinanzeigen: Median · Anzahl"),
+                        ("Neu ab", "Günstigster Neupreis bei Geizhals oder Amazon"),
+                        ("Stand", ""),
+                    ] {
+                        h.col(|ui| {
+                            let r = ui.label(RichText::new(t).color(theme::TEXT_STRONG));
+                            if !tip.is_empty() {
+                                r.on_hover_text(tip);
+                            }
+                        });
+                    }
+                })
+                .body(|body| {
+                    body.rows(24.0, rows.len(), |mut row| {
+                        let z = rows[row.index()];
+                        row.col(|ui| {
+                            ui.label(RichText::new(&z.name).color(theme::TEXT_STRONG));
+                        });
+                        row.col(|ui| {
+                            ui.label(RichText::new(z.kategorie.map(|c| c.name()).unwrap_or("–")).color(theme::TEXT_MUTED));
+                        });
+                        row.col(|ui| match z.wert {
+                            Some(w) => {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(euro(w)).color(theme::TEXT_STRONG));
+                                    ui.label(RichText::new(&z.quelle).small().color(theme::TEXT_MUTED));
+                                })
+                                .response
+                                .on_hover_text(format!("Quelle: {}", z.quelle));
+                            }
+                            None => {
+                                ui.label(RichText::new("Keine Daten").color(theme::TEXT_MUTED));
+                            }
+                        });
+                        let (t, tip) = stats(&z.ka, "Angebote");
+                        row.col(|ui| {
+                            ui.label(t).on_hover_text(tip);
+                        });
+                        let (t, tip) = stats(&z.ebay, if z.ebay_api { "Angebote über die API" } else { "Verkäufe" });
+                        row.col(|ui| {
+                            ui.label(t).on_hover_text(tip);
+                        });
+                        let (t, tip) = stats(&z.kv, "beobachtet");
+                        row.col(|ui| {
+                            ui.label(t).on_hover_text(tip);
+                        });
+                        row.col(|ui| {
+                            ui.label(z.neu.map(euro).unwrap_or_else(|| "–".into()));
+                        });
+                        row.col(|ui| {
+                            let stand = chrono::DateTime::from_timestamp(z.stand, 0).map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y").to_string()).unwrap_or_default();
+                            ui.label(RichText::new(stand).color(theme::TEXT_MUTED));
+                        });
+                        let resp = row.response();
+                        resp.context_menu(|ui| {
+                            if ui.button("Neu abfragen").clicked() {
+                                neu_abfragen = Some(z.suche.clone());
+                                ui.close();
+                            }
+                            ui.separator();
+                            let links = [
+                                ("Kleinanzeigen", pc_check::kleinanzeigen::market_search_url(&z.suche)),
+                                ("eBay verkauft", pc_check::ebay::sold_url(&z.suche)),
+                                ("Geizhals", pc_check::geizhals::search_url(&z.suche)),
+                                ("Amazon", pc_check::amazon::search_url(&z.suche)),
+                            ];
+                            for (name, url) in links {
+                                if ui.button(format!("{name} öffnen")).clicked() {
+                                    let _ = open::that(&url);
+                                    ui.close();
+                                }
+                            }
+                            ui.separator();
+                            if ui.button("Name und Marktwert kopieren").clicked() {
+                                ui.ctx().copy_text(format!("{}: {}", z.name, z.wert.map(euro).unwrap_or_else(|| "keine Daten".into())));
+                                ui.close();
+                            }
+                        });
+                    });
+                });
+            if let Some(s) = neu_abfragen {
+                abfragen = Some((s, true));
+            }
+        }
+        if let Some((eingabe, neu)) = abfragen.filter(|_| !laeuft) {
+            let (tx, rx) = channel();
+            let (m, deal, ctx) = (self.market.clone(), self.settings.deal.clone(), ui.ctx().clone());
+            let anzeige = eingabe.trim().to_string();
+            let eingabe_t = eingabe.clone();
+            std::thread::spawn(move || {
+                let eingabe = eingabe_t;
+                m.set_priority(true);
+                let mut ergebnis = (format!("Kein Teil erkannt in „{}“, etwa „gtx 1080“, „ryzen 5 5600x“ oder „16gb ddr4“", eingabe.trim()), None);
+                for v in tp::varianten(&eingabe) {
+                    let e = extract(&v, "");
+                    let Some(q) = e.parts.iter().find_map(pc_check::market::query_for) else { continue };
+                    if neu {
+                        m.invalidate(std::slice::from_ref(&q.key));
+                    }
+                    let bewertung = evaluate(&e, None, false, None, &m, &deal, true);
+                    let name = tp::name_aus_key(&q.key);
+                    let text = match bewertung.parts.iter().find_map(|p| p.value.map(|w| (w, p.source.clone()))) {
+                        Some((w, quelle)) => format!("{name}: {} ({quelle})", euro(w)),
+                        None => format!("{name}: keine passenden Preise gefunden"),
+                    };
+                    // Andere Schreibweise gefunden ("rtx 1080" -> "gtx 1080"): Suche darauf umstellen
+                    let gefunden = (v != eingabe.trim().to_lowercase()).then(|| v.clone());
+                    ergebnis = (text, gefunden);
+                    break;
+                }
+                m.set_priority(false);
+                m.flush();
+                let _ = tx.send(ergebnis);
+                ctx.request_repaint();
+            });
+            self.preise_rx = Some(rx);
+            self.status = format!("Preise für „{anzeige}“ werden abgefragt");
+        }
+    }
+
     /// Angezeigte Liste als CSV unter Downloads, danach den Ordner öffnen
     fn csv_exportieren(&mut self) {
         let csv = pc_check::export::anzeigen_csv(self.visible());
@@ -2098,6 +2344,7 @@ impl eframe::App for App {
             let title = match self.tab {
                 Tab::Ads => "Anzeigen",
                 Tab::Bestand => "Bestand",
+                Tab::Preise => "Teilepreise",
                 Tab::Analyze => "Text prüfen",
                 Tab::Settings => "Einstellungen",
                 Tab::Log => "Protokoll",
@@ -2107,6 +2354,7 @@ impl eframe::App for App {
             match self.tab {
                 Tab::Ads => self.ads_tab(ui),
                 Tab::Bestand => self.bestand_tab(ui),
+                Tab::Preise => self.preise_tab(ui),
                 Tab::Analyze => self.analyze_tab(ui),
                 Tab::Settings => self.settings_tab(ui),
                 Tab::Log => self.log_tab(ui),

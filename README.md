@@ -127,6 +127,19 @@ Downloads, mit Semikolon für Excel.
 | Einstellungen | Ort, Umkreis, Intervall, Preisquellen, Preisbasis, Deal-Schwellen, Telegram |
 | Protokoll | Was die App gerade tut |
 
+## Teilepreise
+
+Die Seite **Teilepreise** in der Seitenleiste listet alle Teile, deren Preise PC-Check schon abgefragt hat: Marktwert mit Quelle,
+Kleinanzeigen-Angebote, eBay, beobachtete Verkäufe und günstigster Neupreis, jeweils als Median mit Anzahl der Treffer. Der
+Marktwert ist der Median nach Entfernen von Ausreißern, also ein robuster Durchschnitt, und genau der Wert, mit dem PC-Check rechnet.
+
+- **Suchen**: „gtx 1080“, „5600x“ oder „ddr4“. Marken und „rtx“/„gtx“ dürfen fehlen oder anders lauten: „rtx 1080“ findet die
+  GTX 1080 und die GTX 1080 Ti. Dazu Filter nach Kategorie und Sortierung nach Name, Marktwert, Datum oder Trefferzahl.
+- **Abfragen**: Fehlt ein Teil, holt Enter oder „Abfragen“ die Preise, aus dem Speicher oder frisch. Gibt es das Teil unter dem
+  Namen nicht, versucht PC-Check die andere Schreibweise („rtx 1080“ wird „gtx 1080“).
+- **Rechtsklick** auf eine Zeile: neu abfragen, die Suche bei Kleinanzeigen, eBay, Geizhals oder Amazon öffnen, Name und Marktwert kopieren.
+- **Darüberfahren** zeigt Spanne und einige der gezählten Angebote, solange die App seit der Abfrage läuft.
+
 ## So kommen die Preise zustande
 
 Für jedes erkannte Teil baut die App eine Suche (z.B. „rtx 3060“, „16gb ddr4“, „1tb nvme“, „b550 mainboard“, „netzteil 650w“):
