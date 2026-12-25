@@ -93,7 +93,7 @@ Anzeigen, in denen alle Wörter vorkommen und die nicht mehr kosten, kommen als 
 Ausschlusswörtern wie bei Deals. Der Filter „Suchaufträge“ zeigt alle Treffer.
 
 **Zustand laut Verkäufer**: Den Zustand, den der Verkäufer bei Kleinanzeigen gewählt hat (neu, sehr gut, gut, in Ordnung, defekt),
-liest PC-Check aus der Anzeigenseite und zeigt ihn in der Detailansicht. „Defekt“ zählt wie ein Defekt in der Beschreibung, also kein
+liest PC-Check aus der Anzeigenseite und zeigt ihn in der Detailansicht, gewerbliche Verkäufer dort mit „Händler“. „Defekt“ zählt wie ein Defekt in der Beschreibung, also kein
 Deal. Beim Kauf eines Einzelteils steht er mit OVP und Rechnung gleich als Zustand im Bestand.
 
 **Weiterverkauf**: Bei Einzelteilen und Bundles steht in der Detailansicht, was der Weiterverkauf zu glatten Preisen bringt und was

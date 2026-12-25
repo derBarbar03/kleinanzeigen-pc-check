@@ -503,6 +503,7 @@ impl State {
             teil: it.teil || kleinanzeigen::ist_teile_url(&it.url),
             versand: it.versand || d.versand,
             zustand: d.zustand.clone(),
+            haendler: d.haendler,
             ..Default::default()
         };
         rec.travel = self.compute_travel(&rec);

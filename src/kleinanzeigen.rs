@@ -46,6 +46,9 @@ pub struct AdDetail {
     /// Zustand, den der Verkäufer gewählt hat, auf Deutsch: neu, sehr gut, gut, in Ordnung, defekt
     #[serde(default)]
     pub zustand: String,
+    /// Gewerblicher Verkäufer ("Verkaeufer":"gewerblich"): selten ein Schnäppchen, dafür Gewährleistung
+    #[serde(default)]
+    pub haendler: bool,
 }
 
 fn sel(s: &str) -> Selector {
@@ -280,6 +283,7 @@ pub fn parse_ad_page(html: &str) -> AdDetail {
         details,
         versand: html.contains(r#""Versand":"ja""#),
         zustand: zustand_aus_seite(html),
+        haendler: html.contains(r#""Verkaeufer":"gewerblich""#),
     }
 }
 
@@ -344,6 +348,8 @@ mod tests {
         let html = r#"<html><script>var x = {"Art":"grafikkarten","Zustand":"like_new","Versand":"ja"};</script><h1 id="viewad-title">RTX 3070 Ti</h1></html>"#;
         assert!(parse_ad_page(html).versand);
         assert_eq!(parse_ad_page(html).zustand, "sehr gut");
+        assert!(!parse_ad_page(html).haendler);
+        assert!(parse_ad_page(r#"<html>{"Verkaeufer":"gewerblich"}<h1 id="viewad-title">x</h1></html>"#).haendler);
         assert_eq!(zustand_aus_seite(r#"{"Zustand":"defect"}"#), "defekt");
         assert_eq!(zustand_aus_seite("<html></html>"), "");
         assert!(!parse_ad_page("<html><h1 id=\"viewad-title\">PC</h1></html>").versand);

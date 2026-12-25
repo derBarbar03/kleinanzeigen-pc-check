@@ -185,6 +185,8 @@ pub struct AdRecord {
     pub versand: bool,
     /// Zustand laut Verkäufer: neu, sehr gut, gut, in Ordnung, defekt
     pub zustand: String,
+    /// Gewerblicher Verkäufer
+    pub haendler: bool,
     /// Vom Nutzer gemerkt
     pub starred: bool,
     /// Vom Nutzer ausgeblendet: erscheint nur noch unter "Ausgeblendet"
