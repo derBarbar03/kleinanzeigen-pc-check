@@ -785,9 +785,22 @@ impl App {
                     info.push_str(&format!(" · {}", euro(p)));
                 }
                 ui.label(RichText::new(info).color(self.accent));
-                if theme::action_button(ui, "Paket-Inserat kopieren", self.accent).clicked() {
+                let r = theme::action_button(ui, "Paket-Inserat kopieren", self.accent).on_hover_text("Für Kleinanzeigen. Rechtsklick: für eBay");
+                if r.clicked() {
                     ui.ctx().copy_text(format!("{titel}\n\n{text}"));
                     self.status = format!("Paket-Inserat mit {n} Teilen kopiert");
+                }
+                let mut ebay = false;
+                r.context_menu(|ui| {
+                    if ui.button("Für eBay kopieren").clicked() {
+                        ebay = true;
+                        ui.close();
+                    }
+                });
+                if ebay {
+                    let (titel, text, _) = bestand::inserat_paket_fuer(&gewaehlt, "Paket", &self.settings.inserat_fuss, &self.settings.location, bestand::Plattform::Ebay);
+                    ui.ctx().copy_text(format!("{titel}\n\n{text}"));
+                    self.status = format!("Paket-Inserat mit {n} Teilen für eBay kopiert");
                 }
                 if ui.small_button("×").on_hover_text("Auswahl leeren").clicked() {
                     self.auswahl.clear();
@@ -878,10 +891,18 @@ impl App {
                             let kit = k.aufruestkit();
                             if !kit.is_empty() {
                                 let namen: Vec<&str> = kit.iter().map(|t| t.name.as_str()).collect();
-                                if ui.small_button("Aufrüstkit").on_hover_text(format!("Inserat für {} zusammen in die Zwischenablage", namen.join(", "))).clicked() {
+                                let r = ui.small_button("Aufrüstkit").on_hover_text(format!("Inserat für {} zusammen in die Zwischenablage. Rechtsklick: für eBay", namen.join(", ")));
+                                if r.clicked() {
                                     let (titel, text, _) = bestand::inserat_paket(&kit, "Aufrüstkit", &fuss, &ort);
                                     kopieren = Some(("das Aufrüstkit".into(), format!("{titel}\n\n{text}")));
                                 }
+                                r.context_menu(|ui| {
+                                    if ui.button("Für eBay kopieren").clicked() {
+                                        let (titel, text, _) = bestand::inserat_paket_fuer(&kit, "Aufrüstkit", &fuss, &ort, bestand::Plattform::Ebay);
+                                        kopieren = Some(("das Aufrüstkit (eBay)".into(), format!("{titel}\n\n{text}")));
+                                        ui.close();
+                                    }
+                                });
                             }
                             if ui
                                 .add_enabled(!wert_laeuft, egui::Button::new("Marktwerte abfragen").small())
@@ -1007,10 +1028,18 @@ impl App {
                                 geaendert |= euro_optional(ui, &mut t.erloes);
                                 geaendert |= ui.add(euro_feld(&mut t.kosten)).changed();
                                 ui.horizontal(|ui| {
-                                    if ui.small_button("Inserat").on_hover_text("Titel, Text und Preisvorschlag in die Zwischenablage").clicked() {
+                                    let r = ui.small_button("Inserat").on_hover_text("Titel, Text und Preisvorschlag für Kleinanzeigen in die Zwischenablage. Rechtsklick: für eBay");
+                                    if r.clicked() {
                                         let (titel, text, _) = bestand::inserat(t, &fuss, &ort);
                                         kopieren = Some((t.name.clone(), format!("{titel}\n\n{text}")));
                                     }
+                                    r.context_menu(|ui| {
+                                        if ui.button("Für eBay kopieren").clicked() {
+                                            let (titel, text, _) = bestand::inserat_fuer(t, &fuss, &ort, bestand::Plattform::Ebay);
+                                            kopieren = Some((format!("{} (eBay)", t.name), format!("{titel}\n\n{text}")));
+                                            ui.close();
+                                        }
+                                    });
                                     if let Some(l) = &t.link {
                                         ui.hyperlink_to(RichText::new("eBay").small(), l).on_hover_text("Verkaufte Angebote auf eBay, zum Prüfen des Preises");
                                     }

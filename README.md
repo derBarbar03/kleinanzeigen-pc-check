@@ -52,7 +52,7 @@ nimmt alle gewählten Teile mit Gesamtpreis. Je Kauf steht die
 erwartete Rendite, unten auf der Seite je Kategorie, wie viele Teile verkauft sind, zu wie viel Prozent vom Marktwert und nach wie
 vielen Tagen: So lassen sich die nächsten Preise besser ansetzen. Gehäuse bekommen im Inserat „nur Abholung“. Unter „Verkäufe“ stehen die Verkäufe je Monat und für das laufende Jahr
 je Plattform Anzahl und Umsatz neben der Meldegrenze der Plattformen an das Finanzamt (30 Verkäufe oder 2.000 € im Jahr, je Plattform, laut
-Plattformen-Steuertransparenzgesetz), ab 80 % gelb. Gezählt wird nur, was im Bestand steht, keine Steuerberatung. „Inserat“ kopiert
+Plattformen-Steuertransparenzgesetz), ab 80 % gelb. Gezählt wird nur, was im Bestand steht, keine Steuerberatung. „Inserat“ kopiert (Rechtsklick: für eBay, mit längerem Titel und Preisvorschlägen statt VB)
 Titel, Text mit dem eingetragenen Zustand (etwa „mit OVP“) und Preisvorschlag für Kleinanzeigen in die Zwischenablage, der Text unter jedem Inserat steht in den Einstellungen unter
 Wiederverkauf. „eBay“ öffnet die verkauften Angebote zum Teil, „KA“ die aktuellen Angebote auf Kleinanzeigen, also die Konkurrenz. Liegt ein
 Angebot mehr als 15 % über dem Marktwert, steht daneben gelb „über Markt“. Bei solchen und lange inserierten Teilen senkt „-10 %“

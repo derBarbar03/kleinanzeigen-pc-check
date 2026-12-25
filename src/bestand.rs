@@ -600,11 +600,39 @@ pub fn glatter_preis(wert: f64) -> f64 {
 /// Standardtext unter jedem Inserat. `{ort}` wird durch den eigenen Ort ersetzt.
 pub const INSERAT_FUSS: &str = "Privatverkauf, daher keine Garantie, Gewährleistung oder Rücknahme.\nVersand gegen Aufpreis möglich, Abholung in {ort}.";
 
+/// Wofür der Inseratstext ist: Kleinanzeigen erlaubt kürzere Titel und kennt "VB", eBay hat Preisvorschläge
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plattform {
+    Kleinanzeigen,
+    Ebay,
+}
+
+impl Plattform {
+    fn titel_laenge(self) -> usize {
+        match self {
+            Plattform::Kleinanzeigen => 65,
+            Plattform::Ebay => 80,
+        }
+    }
+
+    fn preis_zeile(self, anfang: &str, p: f64) -> String {
+        match self {
+            Plattform::Kleinanzeigen => format!("\n{anfang}: {p:.0} € VB\n"),
+            Plattform::Ebay => format!("\n{anfang}: {p:.0} €, Preisvorschläge willkommen\n"),
+        }
+    }
+}
+
 /// Titel, Text und Preisvorschlag für ein Inserat auf Kleinanzeigen
 pub fn inserat(teil: &Teil, fuss: &str, ort: &str) -> (String, String, Option<f64>) {
+    inserat_fuer(teil, fuss, ort, Plattform::Kleinanzeigen)
+}
+
+/// Titel, Text und Preisvorschlag für ein Inserat auf der Plattform
+pub fn inserat_fuer(teil: &Teil, fuss: &str, ort: &str, plattform: Plattform) -> (String, String, Option<f64>) {
     let name = teil.name.replace(" (nicht genau genannt)", "");
     let preis = teil.angebot.or(teil.schaetzung.map(glatter_preis));
-    let titel: String = name.chars().take(65).collect();
+    let titel: String = name.chars().take(plattform.titel_laenge()).collect();
     let art = match teil.kategorie {
         Some(Category::Gpu) => "Grafikkarte",
         Some(Category::Cpu) => "Prozessor",
@@ -624,7 +652,7 @@ pub fn inserat(teil: &Teil, fuss: &str, ort: &str) -> (String, String, Option<f6
         text.push_str("Wegen der Größe nur Abholung.\n");
     }
     if let Some(p) = preis {
-        text.push_str(&format!("\nPreis: {p:.0} € VB\n"));
+        text.push_str(&plattform.preis_zeile("Preis", p));
     }
     let fuss = fuss.replace("{ort}", ort.trim());
     if !fuss.trim().is_empty() {
@@ -639,8 +667,12 @@ pub fn inserat(teil: &Teil, fuss: &str, ort: &str) -> (String, String, Option<f6
 /// Preis: Summe der Einzelpreise, glatt gerundet.
 /// `art` steht vor dem Titel, etwa "Aufrüstkit" oder "Paket".
 pub fn inserat_paket(teile: &[&Teil], art: &str, fuss: &str, ort: &str) -> (String, String, Option<f64>) {
+    inserat_paket_fuer(teile, art, fuss, ort, Plattform::Kleinanzeigen)
+}
+
+pub fn inserat_paket_fuer(teile: &[&Teil], art: &str, fuss: &str, ort: &str, plattform: Plattform) -> (String, String, Option<f64>) {
     let namen: Vec<String> = teile.iter().map(|t| t.name.replace(" (nicht genau genannt)", "")).collect();
-    let titel: String = format!("{art} {}", namen.join(" + ")).chars().take(65).collect();
+    let titel: String = format!("{art} {}", namen.join(" + ")).chars().take(plattform.titel_laenge()).collect();
     let einzeln: Vec<Option<f64>> = teile.iter().map(|t| t.angebot.or(t.schaetzung.map(glatter_preis))).collect();
     let preis = einzeln.iter().all(Option::is_some).then(|| glatter_preis(einzeln.iter().flatten().sum()));
     // Nur das Aufrüstkit stammt sicher aus einem PC und passt zusammen
@@ -657,7 +689,7 @@ pub fn inserat_paket(teile: &[&Teil], art: &str, fuss: &str, ort: &str) -> (Stri
         text.push_str("\nPassen zusammen, einfach einbauen und loslegen.\n");
     }
     if let Some(p) = preis {
-        text.push_str(&format!("\nPreis für alles: {p:.0} € VB\n"));
+        text.push_str(&plattform.preis_zeile("Preis für alles", p));
     }
     let fuss = fuss.replace("{ort}", ort.trim());
     if !fuss.trim().is_empty() {
@@ -913,6 +945,15 @@ mod tests {
         assert_eq!(KaufSort::Neueste.reihenfolge(&k), vec![1, 2, 0]);
         assert_eq!(KaufSort::AeltesteOffen.reihenfolge(&k), vec![2, 1, 0]);
         assert_eq!(KaufSort::Erwartet.reihenfolge(&k), vec![2, 0, 1], "90, 50, 20");
+    }
+
+    #[test]
+    fn inserat_fuer_ebay() {
+        let t = Teil { kategorie: Some(Category::Gpu), name: "x".repeat(90), schaetzung: Some(100.0), ..Default::default() };
+        let (titel_ka, text_ka, _) = inserat(&t, "", "");
+        let (titel_eb, text_eb, _) = inserat_fuer(&t, "", "", Plattform::Ebay);
+        assert_eq!((titel_ka.chars().count(), titel_eb.chars().count()), (65, 80));
+        assert!(text_ka.contains("100 € VB") && !text_eb.contains("VB") && text_eb.contains("Preisvorschläge willkommen"));
     }
 
     #[test]
