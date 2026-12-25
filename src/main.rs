@@ -163,6 +163,8 @@ struct App {
     bestand_ansicht: bestand::Ansicht,
     /// Suche im Bestand nach Teil oder Kauf
     bestand_suche: String,
+    /// Für ein gemeinsames Inserat ausgewählte Teile, auch aus verschiedenen Käufen
+    auswahl: HashSet<u64>,
     /// Kauf, dessen Entfernen noch bestätigt werden muss
     kauf_entfernen: Option<u64>,
     /// Laufende Abfrage von Marktwerten für Teile im Bestand: Teil-ID, Wert, eBay-Link, Quelle
@@ -225,6 +227,7 @@ impl App {
             bestand: Bestand::laden(&data_dir()),
             bestand_ansicht: bestand::Ansicht::Offen,
             bestand_suche: String::new(),
+            auswahl: HashSet::new(),
             kauf_entfernen: None,
             wert_rx: None,
         }
@@ -730,6 +733,28 @@ impl App {
             if (suche.has_focus() || suche.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.bestand_suche.clear();
             }
+            // Auswahl für ein Paket-Inserat, etwa einen PC aus Teilen verschiedener Käufe. In derselben Zeile,
+            // damit die Liste beim ersten Haken nicht nach unten rutscht
+            let offen: Vec<&bestand::Teil> = self.bestand.kaeufe.iter().flat_map(|k| k.teile.iter()).filter(|t| t.status.offen()).collect();
+            self.auswahl.retain(|id| offen.iter().any(|t| t.id == *id));
+            if !self.auswahl.is_empty() {
+                let gewaehlt: Vec<&bestand::Teil> = offen.iter().copied().filter(|t| self.auswahl.contains(&t.id)).collect();
+                let (titel, text, preis) = bestand::inserat_paket(&gewaehlt, "Paket", &self.settings.inserat_fuss, &self.settings.location);
+                ui.add_space(12.0);
+                let n = gewaehlt.len();
+                let mut info = if n == 1 { "1 Teil gewählt".to_string() } else { format!("{n} Teile gewählt") };
+                if let Some(p) = preis {
+                    info.push_str(&format!(" · {}", euro(p)));
+                }
+                ui.label(RichText::new(info).color(self.accent));
+                if theme::action_button(ui, "Paket-Inserat kopieren", self.accent).clicked() {
+                    ui.ctx().copy_text(format!("{titel}\n\n{text}"));
+                    self.status = format!("Paket-Inserat mit {n} Teilen kopiert");
+                }
+                if ui.small_button("×").on_hover_text("Auswahl leeren").clicked() {
+                    self.auswahl.clear();
+                }
+            }
         });
         ui.add_space(10.0);
         if self.bestand.kaeufe.is_empty() {
@@ -745,6 +770,7 @@ impl App {
         let fuss = self.settings.inserat_fuss.clone();
         let verkauf_kosten = self.settings.verkauf_kosten;
         let ansicht = self.bestand_ansicht;
+        let auswahl = &mut self.auswahl;
         let such = self.bestand_suche.trim().to_lowercase();
         // Teil passt zu Ansicht und Suche. Passt der Kauf selbst zur Suche, zählen alle seine Teile der Ansicht
         let teil_passt = |k: &bestand::Kauf, t: &bestand::Teil| {
@@ -811,7 +837,7 @@ impl App {
                             if !kit.is_empty() {
                                 let namen: Vec<&str> = kit.iter().map(|t| t.name.as_str()).collect();
                                 if ui.small_button("Aufrüstkit").on_hover_text(format!("Inserat für {} zusammen in die Zwischenablage", namen.join(", "))).clicked() {
-                                    let (titel, text, _) = bestand::inserat_paket(&kit, &fuss, &ort);
+                                    let (titel, text, _) = bestand::inserat_paket(&kit, "Aufrüstkit", &fuss, &ort);
                                     kopieren = Some(("das Aufrüstkit".into(), format!("{titel}\n\n{text}")));
                                 }
                             }
@@ -837,7 +863,21 @@ impl App {
                             let mut weg = None;
                             let zeigen: Vec<bool> = k.teile.iter().map(|t| teil_passt(k, t)).collect();
                             for (t, _) in k.teile.iter_mut().zip(zeigen).filter(|(_, z)| *z) {
-                                geaendert |= ui.add(egui::TextEdit::singleline(&mut t.name).id_salt(("teil", t.id)).min_size(egui::vec2(260.0, 0.0)).desired_width(260.0)).changed();
+                                ui.horizontal(|ui| {
+                                    if t.status.offen() {
+                                        let mut an = auswahl.contains(&t.id);
+                                        if ui.checkbox(&mut an, "").on_hover_text("Für ein gemeinsames Paket-Inserat auswählen").changed() {
+                                            if an {
+                                                auswahl.insert(t.id);
+                                            } else {
+                                                auswahl.remove(&t.id);
+                                            }
+                                        }
+                                    } else {
+                                        ui.add_space(22.0);
+                                    }
+                                    geaendert |= ui.add(egui::TextEdit::singleline(&mut t.name).id_salt(("teil", t.id)).min_size(egui::vec2(240.0, 0.0)).desired_width(240.0)).changed();
+                                });
                                 geaendert |= ui
                                     .add(egui::TextEdit::singleline(&mut t.zustand).id_salt(("zustand", t.id)).min_size(egui::vec2(150.0, 0.0)).desired_width(150.0).hint_text("fürs Inserat"))
                                     .changed();

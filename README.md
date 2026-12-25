@@ -44,7 +44,9 @@ erlöst, Gewinn bisher, Wert im Lager, verkaufte und offene Teile und wie viele 
 Preis zu senken. „Verkauft“ belegt Datum, Erlös (Angebot oder glatter Marktwert) und die Kosten je Teil aus den Einstellungen vor.
 „Marktwerte abfragen“ holt für die offenen Teile eines Kaufs aktuelle Marktwerte wie unter „Text prüfen“, auch für Käufe von
 Hand. Beim Darüberfahren über den Marktwert steht, woher er kommt. Sind CPU und Mainboard
-eines Kaufs noch offen, kopiert „Aufrüstkit“ ein gemeinsames Inserat für CPU, Mainboard und RAM mit Gesamtpreis. Je Kauf steht die
+eines Kaufs noch offen, kopiert „Aufrüstkit“ ein gemeinsames Inserat für CPU, Mainboard und RAM mit Gesamtpreis. Frei zusammenstellen
+geht mit den Haken vor den Teilen, auch über mehrere Käufe hinweg, etwa für einen PC aus dem Lager: „Paket-Inserat kopieren“ oben
+nimmt alle gewählten Teile mit Gesamtpreis. Je Kauf steht die
 erwartete Rendite, unten auf der Seite je Kategorie, wie viele Teile verkauft sind, zu wie viel Prozent vom Marktwert und nach wie
 vielen Tagen: So lassen sich die nächsten Preise besser ansetzen. Gehäuse bekommen im Inserat „nur Abholung“. Unter „Verkäufe“ stehen die Verkäufe je Monat und für das laufende Jahr
 je Plattform Anzahl und Umsatz neben der Meldegrenze der Plattformen an das Finanzamt (30 Verkäufe oder 2.000 € im Jahr, je Plattform, laut

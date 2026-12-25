@@ -550,16 +550,25 @@ pub fn inserat(teil: &Teil, fuss: &str, ort: &str) -> (String, String, Option<f6
 
 /// Inserat für mehrere Teile zusammen, etwa CPU, Mainboard und RAM als Aufrüstkit.
 /// Preis: Summe der Einzelpreise, glatt gerundet.
-pub fn inserat_paket(teile: &[&Teil], fuss: &str, ort: &str) -> (String, String, Option<f64>) {
+/// `art` steht vor dem Titel, etwa "Aufrüstkit" oder "Paket".
+pub fn inserat_paket(teile: &[&Teil], art: &str, fuss: &str, ort: &str) -> (String, String, Option<f64>) {
     let namen: Vec<String> = teile.iter().map(|t| t.name.replace(" (nicht genau genannt)", "")).collect();
-    let titel: String = format!("Aufrüstkit {}", namen.join(" + ")).chars().take(65).collect();
+    let titel: String = format!("{art} {}", namen.join(" + ")).chars().take(65).collect();
     let einzeln: Vec<Option<f64>> = teile.iter().map(|t| t.angebot.or(t.schaetzung.map(glatter_preis))).collect();
     let preis = einzeln.iter().all(Option::is_some).then(|| glatter_preis(einzeln.iter().flatten().sum()));
-    let mut text = String::from("Verkaufe als Paket, zusammen aus einem PC ausgebaut und gebraucht, voll funktionsfähig:\n\n");
+    // Nur das Aufrüstkit stammt sicher aus einem PC und passt zusammen
+    let kit = art == "Aufrüstkit";
+    let mut text = String::from(if kit {
+        "Verkaufe als Paket, zusammen aus einem PC ausgebaut und gebraucht, voll funktionsfähig:\n\n"
+    } else {
+        "Verkaufe als Paket, gebraucht und voll funktionsfähig:\n\n"
+    });
     for n in &namen {
         text.push_str(&format!("- {n}\n"));
     }
-    text.push_str("\nPassen zusammen, einfach einbauen und loslegen.\n");
+    if kit {
+        text.push_str("\nPassen zusammen, einfach einbauen und loslegen.\n");
+    }
     if let Some(p) = preis {
         text.push_str(&format!("\nPreis für alles: {p:.0} € VB\n"));
     }
@@ -752,10 +761,12 @@ mod tests {
         ];
         let kit = k.aufruestkit();
         assert_eq!(kit.len(), 3);
-        let (titel, text, preis) = inserat_paket(&kit, "", "");
+        let (titel, text, preis) = inserat_paket(&kit, "Aufrüstkit", "", "");
         assert_eq!(titel, "Aufrüstkit i7-9700K + Z390 + 16 GB DDR4");
         assert_eq!(preis, Some(210.0), "110 + 70 + 28 = 208, glatt 210");
-        assert!(text.contains("- Z390\n"));
+        assert!(text.contains("- Z390\n") && text.contains("Passen zusammen"));
+        let (titel, text, _) = inserat_paket(&kit, "Paket", "", "");
+        assert!(titel.starts_with("Paket i7-9700K") && !text.contains("Passen zusammen") && !text.contains("aus einem PC"));
         assert_eq!(k.rendite().map(|r| r.round()), Some(10.0), "220 - 200 = +20 auf 200");
         let s = statistik(&Bestand { kaeufe: vec![k], naechste_id: 0 });
         assert_eq!(s, vec![KategorieStat { kategorie: Category::Gpu, verkauft: 1, zum_marktwert: Some(1.1), tage: Some(6.0) }]);
