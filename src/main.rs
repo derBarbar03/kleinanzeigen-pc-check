@@ -843,6 +843,10 @@ impl App {
                                     if let Some(l) = &t.ka_link {
                                         ui.hyperlink_to(RichText::new("KA").small(), l).on_hover_text("Was andere auf Kleinanzeigen gerade verlangen");
                                     }
+                                    if let Some(p) = t.ueber_markt() {
+                                        ui.label(RichText::new("über Markt").small().color(theme::YELLOW))
+                                            .on_hover_text(format!("Angebot {p:.0} % über dem Marktwert · vielleicht zu teuer"));
+                                    }
                                 });
                                 if ui.small_button("×").on_hover_text("Teil entfernen").clicked() {
                                     weg = Some(t.id);

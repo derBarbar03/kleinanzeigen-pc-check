@@ -101,6 +101,12 @@ impl Teil {
         }
     }
 
+    /// Angebot liegt mehr als 15 % über dem Marktwert: Preis vermutlich zu hoch
+    pub fn ueber_markt(&self) -> Option<f64> {
+        let (a, w) = (self.angebot?, self.schaetzung.filter(|w| *w > 0.0)?);
+        (self.status.offen() && a > w * 1.15).then(|| (a / w - 1.0) * 100.0)
+    }
+
     /// Tage im Inserat, nur solange es inseriert ist
     pub fn tage_inseriert(&self, jetzt: i64) -> Option<i64> {
         (self.status == Status::Inseriert).then_some(())?;
@@ -687,6 +693,14 @@ mod tests {
         assert_eq!(m[0], ("2026-12".to_string(), 2, 80.0));
         assert_eq!(m.len(), 3);
         assert_eq!(jahr(&b, "2026"), (3, 180.0));
+    }
+
+    #[test]
+    fn angebot_ueber_markt() {
+        let t = Teil { angebot: Some(130.0), schaetzung: Some(100.0), status: Status::Inseriert, ..Default::default() };
+        assert_eq!(t.ueber_markt().map(|p| p.round()), Some(30.0));
+        assert_eq!(Teil { angebot: Some(110.0), ..t.clone() }.ueber_markt(), None, "bis 15 % ist in Ordnung");
+        assert_eq!(Teil { status: Status::Verkauft, ..t }.ueber_markt(), None, "nur offene Teile");
     }
 
     #[test]

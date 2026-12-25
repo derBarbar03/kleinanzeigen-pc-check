@@ -50,7 +50,8 @@ vielen Tagen: So lassen sich die nächsten Preise besser ansetzen. Gehäuse beko
 Anzahl und Umsatz neben der Meldegrenze der Plattformen an das Finanzamt (30 Verkäufe oder 2.000 € im Jahr, je Plattform, laut
 Plattformen-Steuertransparenzgesetz), ab 80 % gelb. Gezählt wird nur, was im Bestand steht, keine Steuerberatung. „Inserat“ kopiert
 Titel, Text mit dem eingetragenen Zustand (etwa „mit OVP“) und Preisvorschlag für Kleinanzeigen in die Zwischenablage, der Text unter jedem Inserat steht in den Einstellungen unter
-Wiederverkauf. „eBay“ öffnet die verkauften Angebote zum Teil, „KA“ die aktuellen Angebote auf Kleinanzeigen, also die Konkurrenz. „Als CSV“ speichert den ganzen Bestand für Excel. Die Auswahl über der Liste zeigt offene Teile, nur Lager, nur inserierte, lange
+Wiederverkauf. „eBay“ öffnet die verkauften Angebote zum Teil, „KA“ die aktuellen Angebote auf Kleinanzeigen, also die Konkurrenz. Liegt ein
+Angebot mehr als 15 % über dem Marktwert, steht daneben gelb „über Markt“. „Als CSV“ speichert den ganzen Bestand für Excel. Die Auswahl über der Liste zeigt offene Teile, nur Lager, nur inserierte, lange
 inserierte (ab 21 Tagen), verkaufte oder alles. Gespeichert wird
 in `bestand.json` im Datenordner, vor dem ersten Speichern eines Tages liegt der alte Stand als Sicherung in `sicherung/`, die
 letzten 14 Tage bleiben.
