@@ -1276,6 +1276,19 @@ impl App {
         });
         ui.separator();
         if let Some(v) = self.a_result.clone() {
+            // Gekauft außerhalb der Suche, etwa auf eBay: Ergebnis mit Teilen und Marktwerten in den Bestand
+            if !v.parts.is_empty()
+                && ui
+                    .button("Gekauft · in den Bestand")
+                    .on_hover_text("Titel, Preis und die erkannten Teile mit Marktwert als Kauf übernehmen")
+                    .clicked()
+            {
+                let titel = if self.a_title.trim().is_empty() { "Kauf aus Text prüfen".to_string() } else { self.a_title.trim().to_string() };
+                let a = AdRecord { title: titel.clone(), price: v.price, valuation: v.clone(), ..Default::default() };
+                self.bestand.aus_anzeige(&a, chrono::Utc::now().timestamp());
+                self.bestand_speichern();
+                self.status = format!("{titel} im Bestand");
+            }
             egui::ScrollArea::vertical().show(ui, |ui| valuation_view(ui, &v, None));
         }
     }
