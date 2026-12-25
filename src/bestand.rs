@@ -56,6 +56,15 @@ impl Kanal {
             Kanal::Andere => "Anderswo",
         }
     }
+
+    /// Kurz für enge Spalten
+    pub fn kurz(self) -> &'static str {
+        match self {
+            Kanal::Kleinanzeigen => "KA",
+            Kanal::Ebay => "eBay",
+            Kanal::Andere => "sonst",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -89,6 +98,8 @@ pub struct Teil {
     pub kanal: Kanal,
     /// Marktwert zum Zeitpunkt des Kaufs, zum Vergleich mit dem heutigen
     pub wert_kauf: Option<f64>,
+    /// Verkauft, aber noch nicht versendet oder abgeholt
+    pub uebergabe_offen: bool,
 }
 
 /// Ab so vielen Tagen im Inserat lohnt es sich, den Preis zu senken
@@ -113,6 +124,7 @@ impl Teil {
                 self.verkauft_am = None;
             }
             Status::Verkauft => {
+                self.uebergabe_offen = true;
                 self.verkauft_am.get_or_insert(jetzt);
                 if self.erloes.is_none() {
                     self.erloes = self.angebot.or(self.schaetzung.map(glatter_preis));
@@ -125,6 +137,9 @@ impl Teil {
                 self.verkauft_am = None;
                 self.inseriert_am = None;
             }
+        }
+        if neu != Status::Verkauft {
+            self.uebergabe_offen = false;
         }
     }
 
@@ -229,7 +244,8 @@ impl Ansicht {
 
     pub fn zeigt(self, t: &Teil, jetzt: i64) -> bool {
         match self {
-            Ansicht::Offen => t.status.offen(),
+            // Verkauft, aber noch nicht versendet oder abgeholt, ist auch noch offen
+            Ansicht::Offen => t.status.offen() || (t.status == Status::Verkauft && t.uebergabe_offen),
             Ansicht::Lager => t.status == Status::Lager,
             Ansicht::Inseriert => t.status == Status::Inseriert,
             Ansicht::LangeInseriert => t.tage_inseriert(jetzt).is_some_and(|d| d >= LANGE_INSERIERT_TAGE),
@@ -428,13 +444,14 @@ impl Bestand {
         id
     }
 
-    /// Für die Seitenleiste: Teile im Lager, inseriert und davon lange inseriert
-    pub fn lage(&self, jetzt: i64) -> (usize, usize, usize) {
+    /// Für die Seitenleiste: Teile im Lager, inseriert, davon lange inseriert, und verkauft, aber noch nicht übergeben
+    pub fn lage(&self, jetzt: i64) -> (usize, usize, usize, usize) {
         let teile = || self.kaeufe.iter().flat_map(|k| k.teile.iter());
         (
             teile().filter(|t| t.status == Status::Lager).count(),
             teile().filter(|t| t.status == Status::Inseriert).count(),
             teile().filter(|t| t.tage_inseriert(jetzt).is_some_and(|d| d >= LANGE_INSERIERT_TAGE)).count(),
+            teile().filter(|t| t.status == Status::Verkauft && t.uebergabe_offen).count(),
         )
     }
 
@@ -904,6 +921,8 @@ mod tests {
         let frisch = Teil { status: Status::Inseriert, inseriert_am: Some(jetzt - 2 * 86_400), ..Default::default() };
         assert!(Ansicht::LangeInseriert.zeigt(&lange, jetzt) && !Ansicht::LangeInseriert.zeigt(&frisch, jetzt));
         assert!(Ansicht::Offen.zeigt(&frisch, jetzt) && !Ansicht::Verkauft.zeigt(&frisch, jetzt));
+        let zu_versenden = Teil { status: Status::Verkauft, uebergabe_offen: true, ..Default::default() };
+        assert!(Ansicht::Offen.zeigt(&zu_versenden, jetzt) && !Ansicht::Offen.zeigt(&Teil { uebergabe_offen: false, ..zu_versenden.clone() }, jetzt));
         let leer = Kauf::default();
         assert!(Ansicht::Offen.zeigt_kauf(&leer, jetzt) && !Ansicht::Verkauft.zeigt_kauf(&leer, jetzt));
     }
@@ -916,9 +935,11 @@ mod tests {
         assert_eq!(t.tage_inseriert(1000 + 22 * 86_400), Some(22));
         t.status_setzen(Status::Verkauft, 5000, 3.0);
         assert_eq!((t.erloes, t.kosten, t.verkauft_am), (Some(85.0), 3.0, Some(5000)));
+        assert!(t.uebergabe_offen, "verkauft heißt: noch versenden oder übergeben");
         assert_eq!(t.tage_inseriert(9000), None);
         t.status_setzen(Status::Lager, 6000, 3.0);
         assert_eq!((t.verkauft_am, t.inseriert_am), (None, None));
+        assert!(!t.uebergabe_offen);
     }
 
     #[test]

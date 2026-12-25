@@ -448,8 +448,8 @@ impl App {
             count(ui, gemerkt, "gemerkt", theme::PRESENT);
         }
         // Bestand auf einen Blick: was liegt, was ist inseriert, was wartet zu lange
-        let (lager, inseriert, lange) = self.bestand.lage(chrono::Utc::now().timestamp());
-        if lager + inseriert > 0 {
+        let (lager, inseriert, lange, uebergabe) = self.bestand.lage(chrono::Utc::now().timestamp());
+        if lager + inseriert + uebergabe > 0 {
             ui.add_space(8.0);
             if lager > 0 {
                 count(ui, lager, "im Lager", theme::TEXT);
@@ -459,6 +459,9 @@ impl App {
             }
             if lange > 0 {
                 count(ui, lange, "lange inseriert", theme::YELLOW);
+            }
+            if uebergabe > 0 {
+                count(ui, uebergabe, "zu versenden", theme::YELLOW);
             }
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
@@ -794,7 +797,7 @@ impl App {
             });
         }
         let mut frage = self.kauf_entfernen;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             let reihe = self.bestand_sort.reihenfolge(&self.bestand.kaeufe);
             for i in reihe {
                 let k = &mut self.bestand.kaeufe[i];
@@ -889,10 +892,10 @@ impl App {
                                     } else {
                                         ui.add_space(22.0);
                                     }
-                                    geaendert |= ui.add(egui::TextEdit::singleline(&mut t.name).id_salt(("teil", t.id)).min_size(egui::vec2(240.0, 0.0)).desired_width(240.0)).changed();
+                                    geaendert |= ui.add(egui::TextEdit::singleline(&mut t.name).id_salt(("teil", t.id)).min_size(egui::vec2(200.0, 0.0)).desired_width(200.0)).changed();
                                 });
                                 geaendert |= ui
-                                    .add(egui::TextEdit::singleline(&mut t.zustand).id_salt(("zustand", t.id)).min_size(egui::vec2(150.0, 0.0)).desired_width(150.0).hint_text("fürs Inserat"))
+                                    .add(egui::TextEdit::singleline(&mut t.zustand).id_salt(("zustand", t.id)).min_size(egui::vec2(130.0, 0.0)).desired_width(130.0).hint_text("fürs Inserat"))
                                     .changed();
                                 ui.horizontal(|ui| {
                                     let r = euro_optional_r(ui, &mut t.schaetzung);
@@ -932,12 +935,21 @@ impl App {
                                         geaendert = true;
                                     }
                                     if t.status == Status::Verkauft {
+                                        if t.uebergabe_offen
+                                            && ui
+                                                .add(egui::Button::new(RichText::new("Übergeben").small().color(theme::YELLOW)))
+                                                .on_hover_text("Noch zu versenden oder abzuholen. Klick, wenn erledigt")
+                                                .clicked()
+                                        {
+                                            t.uebergabe_offen = false;
+                                            geaendert = true;
+                                        }
                                         let mut am = t.verkauft_am.unwrap_or(jetzt);
                                         if datum_feld(ui, &mut am, egui::Id::unique(("verkauft", t.id))).on_hover_text("Verkauft am, TT.MM.JJJJ").changed() {
                                             t.verkauft_am = Some(am);
                                             geaendert = true;
                                         }
-                                        egui::ComboBox::from_id_salt(("kanal", t.id)).width(110.0).selected_text(t.kanal.name()).show_ui(ui, |ui| {
+                                        egui::ComboBox::from_id_salt(("kanal", t.id)).width(62.0).selected_text(t.kanal.kurz()).show_ui(ui, |ui| {
                                             for k in bestand::Kanal::ALLE {
                                                 geaendert |= ui.selectable_value(&mut t.kanal, k, k.name()).changed();
                                             }
