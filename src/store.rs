@@ -183,6 +183,8 @@ pub struct AdRecord {
     pub teil: bool,
     /// Verkäufer bietet Versand an: dann zählen Versandkosten statt Fahrt, wenn günstiger
     pub versand: bool,
+    /// Zustand laut Verkäufer: neu, sehr gut, gut, in Ordnung, defekt
+    pub zustand: String,
     /// Vom Nutzer gemerkt
     pub starred: bool,
     /// Vom Nutzer ausgeblendet: erscheint nur noch unter "Ausgeblendet"

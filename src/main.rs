@@ -1338,7 +1338,8 @@ impl App {
         }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.heading(&a.title);
-            ui.label(RichText::new(format!("{} · {} · gefunden {}", a.location, a.posted, fmt_seen(&a.first_seen))).weak());
+            let zustand = if a.zustand.is_empty() { String::new() } else { format!(" · Zustand {}", a.zustand) };
+            ui.label(RichText::new(format!("{} · {} · gefunden {}{zustand}", a.location, a.posted, fmt_seen(&a.first_seen))).weak());
             ui.horizontal(|ui| {
                 ui.hyperlink_to("Anzeige öffnen ->", &a.url);
                 if theme::action_button(ui, "Preise neu abfragen", BLUE).clicked() {

@@ -442,7 +442,16 @@ impl Bestand {
         }
         // Einzelteil mit OVP, Rechnung oder Restgarantie: gleich als Zustand fürs spätere Inserat
         if teile.len() == 1 {
-            teile[0].zustand = zustand_aus_extras(&a.extraction.flags.extras);
+            // Zustand laut Verkäufer, dazu OVP, Rechnung, Restgarantie
+            let mut angaben = Vec::new();
+            if !a.zustand.is_empty() && a.zustand != "defekt" {
+                angaben.push(a.zustand.clone());
+            }
+            let extras = zustand_aus_extras(&a.extraction.flags.extras);
+            if !extras.is_empty() {
+                angaben.push(extras);
+            }
+            teile[0].zustand = angaben.join(", ");
         }
         let id = self.neue_id();
         self.kaeufe.push(Kauf {
@@ -1047,6 +1056,30 @@ mod tests {
         assert_eq!(datum_lesen("3.11.26"), Some(t));
         assert_eq!(datum_lesen("31.02.2026"), None);
         assert_eq!(datum_lesen("gestern"), None);
+    }
+
+    #[test]
+    fn zustand_beim_kauf_eines_einzelteils() {
+        let mut a = AdRecord { id: "1".into(), zustand: "sehr gut".into(), price: Some(300.0), ..Default::default() };
+        a.extraction.flags.extras = vec!["OVP".into()];
+        a.valuation.parts = vec![PartValue {
+            category: Category::Gpu,
+            label: "RTX 3070 Ti".into(),
+            origin: Origin::Listed,
+            value: Some(400.0),
+            source: String::new(),
+            detail: String::new(),
+            note: None,
+            evidence: String::new(),
+            query: None,
+            ka_url: None,
+            ebay_url: None,
+            gh_url: None,
+            stale: false,
+        }];
+        let mut b = Bestand::default();
+        b.aus_anzeige(&a, 0);
+        assert_eq!(b.kaeufe[0].teile[0].zustand, "sehr gut, mit OVP");
     }
 
     #[test]

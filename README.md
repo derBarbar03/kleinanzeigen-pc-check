@@ -92,6 +92,10 @@ meist verschickt, der Umkreis spielt dann keine Rolle. Am schnellsten geht ein S
 Anzeigen, in denen alle Wörter vorkommen und die nicht mehr kosten, kommen als Meldung über Windows und Telegram, mit Ruhezeit und
 Ausschlusswörtern wie bei Deals. Der Filter „Suchaufträge“ zeigt alle Treffer.
 
+**Zustand laut Verkäufer**: Den Zustand, den der Verkäufer bei Kleinanzeigen gewählt hat (neu, sehr gut, gut, in Ordnung, defekt),
+liest PC-Check aus der Anzeigenseite und zeigt ihn in der Detailansicht. „Defekt“ zählt wie ein Defekt in der Beschreibung, also kein
+Deal. Beim Kauf eines Einzelteils steht er mit OVP und Rechnung gleich als Zustand im Bestand.
+
 **Weiterverkauf**: Bei Einzelteilen und Bundles steht in der Detailansicht, was der Weiterverkauf zu glatten Preisen bringt und was
 nach Einkauf, Versand oder Fahrt und Kosten je Teil bleibt. Das Höchstgebot rechnet bei Teilen mit dem Mindestgewinn für Teile.
 

@@ -180,6 +180,11 @@ impl State {
                 crate::valuation::nur_titel_teile(&mut rec.extraction);
             }
         }
+        // Zustand "defekt" vom Verkäufer gewählt: wie ein Defekt in der Beschreibung, kein Deal
+        if rec.zustand == "defekt" && !rec.extraction.flags.defect {
+            rec.extraction.flags.defect = true;
+            rec.extraction.flags.defect_hint = Some("Zustand defekt".into());
+        }
         let fahrt = rec.travel.filter(|_| self.settings.travel.enabled).map(|t| self.settings.travel.round_trip_cost(&t));
         // Mit Versand: Versandkosten statt Fahrt, wenn günstiger. Bei Einzelteilen meist der Fall
         let versand = self.settings.versandkosten;
@@ -497,6 +502,7 @@ impl State {
             // Teile-Anzeige auch, wenn sie per Link kommt: Die Kategorie steht in der Adresse
             teil: it.teil || kleinanzeigen::ist_teile_url(&it.url),
             versand: it.versand || d.versand,
+            zustand: d.zustand.clone(),
             ..Default::default()
         };
         rec.travel = self.compute_travel(&rec);

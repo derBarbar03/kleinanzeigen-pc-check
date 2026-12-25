@@ -43,6 +43,9 @@ pub struct AdDetail {
     /// Versand angeboten, aus den Seitendaten ("Versand":"ja")
     #[serde(default)]
     pub versand: bool,
+    /// Zustand, den der Verkäufer gewählt hat, auf Deutsch: neu, sehr gut, gut, in Ordnung, defekt
+    #[serde(default)]
+    pub zustand: String,
 }
 
 fn sel(s: &str) -> Selector {
@@ -276,6 +279,21 @@ pub fn parse_ad_page(html: &str) -> AdDetail {
         date_text: one("#viewad-extra-info span").map(text_of).unwrap_or_default(),
         details,
         versand: html.contains(r#""Versand":"ja""#),
+        zustand: zustand_aus_seite(html),
+    }
+}
+
+/// Zustand aus den Seitendaten ("Zustand":"like_new") als deutscher Text, leer, wenn keiner angegeben ist
+pub fn zustand_aus_seite(html: &str) -> String {
+    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""Zustand":"([a-z_]+)""#).unwrap());
+    let Some(code) = RE.captures(html).map(|c| c[1].to_string()) else { return String::new() };
+    match code.as_str() {
+        "new" => "neu".into(),
+        "like_new" => "sehr gut".into(),
+        "ok" | "good" => "gut".into(),
+        "alright" => "in Ordnung".into(),
+        "defect" => "defekt".into(),
+        _ => code.replace('_', " "),
     }
 }
 
@@ -325,6 +343,9 @@ mod tests {
     fn versand_und_kategorie_der_anzeige() {
         let html = r#"<html><script>var x = {"Art":"grafikkarten","Zustand":"like_new","Versand":"ja"};</script><h1 id="viewad-title">RTX 3070 Ti</h1></html>"#;
         assert!(parse_ad_page(html).versand);
+        assert_eq!(parse_ad_page(html).zustand, "sehr gut");
+        assert_eq!(zustand_aus_seite(r#"{"Zustand":"defect"}"#), "defekt");
+        assert_eq!(zustand_aus_seite("<html></html>"), "");
         assert!(!parse_ad_page("<html><h1 id=\"viewad-title\">PC</h1></html>").versand);
         assert!(ist_teile_url("https://www.kleinanzeigen.de/s-anzeige/rtx-3070-ti/3607067249-225-9268"));
         assert!(!ist_teile_url("https://www.kleinanzeigen.de/s-anzeige/gaming-pc/3605798768-228-8209"));
