@@ -176,6 +176,8 @@ struct App {
     bestand_sort: bestand::KaufSort,
     /// Für ein gemeinsames Inserat ausgewählte Teile, auch aus verschiedenen Käufen
     auswahl: HashSet<u64>,
+    /// Seit wann der Bestand ungespeicherte Änderungen hat
+    bestand_geaendert: Option<Instant>,
     /// Kauf, dessen Entfernen noch bestätigt werden muss
     kauf_entfernen: Option<u64>,
     /// Laufende Abfrage von Marktwerten für Teile im Bestand: Teil-ID, Wert, eBay-Link, Quelle
@@ -240,6 +242,7 @@ impl App {
             bestand_suche: String::new(),
             bestand_sort: bestand::KaufSort::Neueste,
             auswahl: HashSet::new(),
+            bestand_geaendert: None,
             kauf_entfernen: None,
             wert_rx: None,
         }
@@ -693,9 +696,20 @@ impl App {
         }
     }
 
+    /// Bestand zum Speichern vormerken. Geschrieben wird höchstens einmal je Sekunde und beim Beenden,
+    /// nicht bei jedem Tastendruck in einem Namen.
     fn bestand_speichern(&mut self) {
-        if let Err(e) = self.bestand.speichern(&self.dir) {
-            self.status = format!("Bestand nicht gespeichert · {e}");
+        self.bestand_geaendert.get_or_insert_with(Instant::now);
+    }
+
+    fn bestand_schreiben(&mut self, sofort: bool) {
+        if let Some(seit) = self.bestand_geaendert {
+            if sofort || seit.elapsed() >= Duration::from_secs(1) {
+                self.bestand_geaendert = None;
+                if let Err(e) = self.bestand.speichern(&self.dir) {
+                    self.status = format!("Bestand nicht gespeichert · {e}");
+                }
+            }
         }
     }
 
@@ -1843,6 +1857,10 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_events();
         self.ausschluss_aktualisieren();
+        self.bestand_schreiben(false);
+        if self.bestand_geaendert.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(1100));
+        }
         // Deals im Titel, etwa "PC-Check · 2 Deals"
         let deals = self.ads.iter().filter(|a| a.valuation.is_deal && a.gone_since.is_none() && !self.versteckt(a)).count();
         let titel = match deals {
@@ -1884,6 +1902,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.bestand_schreiben(true);
         self.send(Cmd::Shutdown);
     }
 }
