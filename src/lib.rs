@@ -7,8 +7,10 @@ macro_rules! re {
     };
 }
 
+pub mod amazon;
 pub mod bestand;
 pub mod ebay;
+pub mod ebay_api;
 pub mod export;
 pub mod extract;
 pub mod geizhals;
@@ -18,6 +20,7 @@ pub mod melden;
 pub mod model;
 pub mod monitor;
 pub mod net;
+pub mod schutz;
 pub mod store;
 pub mod suchauftrag;
 pub mod text;

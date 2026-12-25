@@ -150,7 +150,7 @@ const NUR_VERPACKUNG: [&str; 12] = [
 const TEIL_ZUBEHOER: [&str; 11] = ["kühler", "backplate", "wasserkühler", "waterblock", "wasserblock", "kühlblock", "halterung", "stütze", "riser", "bracket", "kühlkörper"];
 
 /// Verkauft der Titel nur Zubehör zu einem Teil? Dann der Grund, etwa "Leerkarton" oder "Kühler".
-fn nur_zubehoer(titel: &str) -> Option<String> {
+pub fn nur_zubehoer(titel: &str) -> Option<String> {
     if let Some(w) = NUR_VERPACKUNG.iter().find(|w| titel.contains(**w)) {
         return Some(if w.contains("karton") { "Leerkarton".into() } else { "nur Verpackung".into() });
     }

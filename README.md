@@ -2,7 +2,7 @@
 
 Windows-Programm (Rust, eigene Oberfläche), das neue Anzeigen in der Kategorie **PCs** im Umkreis von **35 km um Herrenberg**
 überwacht. Es liest die verbauten Komponenten aus der Beschreibung, ermittelt für jedes Teil den aktuellen Marktwert und vergleicht die
-Summe mit dem Verkaufspreis. Die Gebrauchtwerte stammen **nur aus Kleinanzeigen und eBay**, Geizhals liefert den Neupreis als
+Summe mit dem Verkaufspreis. Die Gebrauchtwerte stammen **nur aus Kleinanzeigen und eBay**, Geizhals und Amazon liefern den Neupreis als
 Obergrenze. Gibt es zu wenige Vergleichspreise, zeigt die App **„Keine Daten“** an. Die App braucht keine KI: Die Erkennung läuft komplett über eigene Algorithmen.
 
 ## Start
@@ -132,11 +132,31 @@ Downloads, mit Semikolon für Excel.
 Für jedes erkannte Teil baut die App eine Suche (z.B. „rtx 3060“, „16gb ddr4“, „1tb nvme“, „b550 mainboard“, „netzteil 650w“):
 
 - **Kleinanzeigen**: aktuelle Angebote bundesweit in *PC-Zubehör & Software*
-- **eBay**: verkaufte, gebrauchte Artikel, also tatsächlich gezahlte Preise
+- **eBay**: verkaufte, gebrauchte Artikel, also tatsächlich gezahlte Preise. Sperrt eBay diese Seite und ist ein Schlüssel für die
+  eBay-API eingetragen (siehe unten), kommen stattdessen gebrauchte Sofortkauf-Angebote aus Deutschland über die offizielle API.
+  Die Quelle heißt dann „eBay-Angebote“, und der Abschlag auf Angebotspreise gilt auch für sie.
+- **Amazon.de**: günstigster Neupreis je passendem Produkt, ohne Werbung, generalüberholte und gebrauchte Ware. Für ältere Teile
+  sind die Preise oft absurd hoch, das schadet als Obergrenze nicht, es zählt immer der niedrigere Neupreis.
 - **Geizhals**: günstigster Neupreis je passendem Produkt bei Händlern in Deutschland. Ein gebrauchtes Teil ist höchstens so viel
   wert wie das günstigste neue: Liegt der Gebrauchtwert darüber, gilt der Neupreis, und die Quelle heißt „Neupreis“. Ohne
   Gebrauchtpreise bleibt es bei „Keine Daten“, ein Neupreis allein sagt nichts über den Gebrauchtwert. Beides lässt sich in den
   Einstellungen abschalten.
+
+### eBay-API einrichten
+
+Die Seite mit verkauften Artikeln weist Programme teilweise mit HTTP 403 ab. Der offizielle Weg ist die eBay Browse API mit einem
+eigenen, kostenlosen Schlüssel:
+
+1. Auf developer.ebay.com ein Entwicklerkonto anlegen.
+2. Unter „Application Keys“ ein **Production**-Schlüsselpaar erzeugen. Vermutlich verlangt eBay dabei eine Angabe zu
+   „Marketplace Account Deletion“; für ein privates Programm, das keine eBay-Nutzerdaten speichert, gibt es dort eine Ausnahme.
+   Das habe ich nicht selbst durchgespielt.
+3. **App ID** (Client ID) und **Cert ID** (Client Secret) in PC-Check unter Einstellungen → Preise → eBay-API eintragen und
+   „Testen“ drücken.
+
+Die Cert ID wird unter Windows mit DPAPI verschlüsselt gespeichert, nur das eigene Windows-Konto kann sie lesen. Die Browse API
+liefert aktuelle Angebote, keine verkauften Artikel: Verkaufte Artikel gibt eBay nur ausgewählten Partnern heraus. Deshalb bleibt
+die Seite mit verkauften Artikeln die erste Wahl, die API springt nur ein, wenn eBay sperrt.
 
 Gibt es auf der ersten Ergebnisseite weniger als 8 passende Angebote, liest die App die zweite Seite dazu. Formatierte Kapazitäten
 werden auf die Nenngröße gerundet, z.B. 932 GB auf 1 TB.
@@ -223,12 +243,14 @@ Anzeigen, den RAM in 62 und den Speicher in 57. Die übrigen Anzeigen enthalten 
 
 ## Grenzen
 
-- **eBay** sperrt automatisierte Abrufe teilweise mit HTTP 403. Dann pausiert die App eBay bis zum nächsten Start und arbeitet nur
-  mit Kleinanzeigen. Die Detailansicht zeigt das als „eBay gesperrt“.
+- **eBay** sperrt automatisierte Abrufe teilweise mit HTTP 403. Dann pausiert die App die Seite bis zum nächsten Start und nimmt,
+  wenn eingetragen, die eBay-API, sonst nur Kleinanzeigen. Die Detailansicht zeigt „eBay gesperrt“ oder „eBay-API“ mit den Angeboten.
+  Die API ist nur mit Beispielantworten aus der Dokumentation getestet, nicht mit einem echten Schlüssel.
+- **Amazon** zeigt ab und zu eine Bot-Prüfung. Die App umgeht sie nicht, sondern pausiert Amazon dann 30 Minuten.
 - **Geizhals** schützt sich mit einer Browser-Prüfung, die Programme ohne Browser abweist. Die App umgeht sie nicht: Kommt die
   Prüfung, pausiert Geizhals bis zum nächsten Start, und die Detailansicht zeigt „Geizhals gesperrt“. Der Link „Geizhals ->“ öffnet
   die Suche dann im Browser. Ob Geizhals Abrufe von einem privaten Anschluss durchlässt, ist nicht getestet.
-- Die AGB von Kleinanzeigen, eBay und Geizhals untersagen automatisierte Abrufe. Die App ist nur für den privaten Gebrauch gedacht. Sie wartet
+- Die AGB von Kleinanzeigen, eBay, Geizhals und Amazon untersagen automatisierte Abrufe der Webseiten. Die App ist nur für den privaten Gebrauch gedacht. Sie wartet
   3–7 Sekunden zwischen Seitenabrufen, macht höchstens 120 Preisabfragen pro Runde und merkt sich Preise 3 Tage. Bei Sperren verlängert
   sie die Wartezeit. Eine IP-Sperre ist trotzdem möglich. Der erste Komplett-Durchlauf liest alle Anzeigen im Umkreis und dauert
   entsprechend länger, je nach Anzahl eine bis mehrere Stunden im Hintergrund.

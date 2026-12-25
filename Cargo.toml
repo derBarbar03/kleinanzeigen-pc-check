@@ -22,6 +22,8 @@ ureq = { version = "2", features = ["native-certs"] }
 [target.'cfg(windows)'.dependencies]
 # Windows-Benachrichtigung bei Deals
 notify-rust = "4"
+# Cert-ID der eBay-API verschlüsselt speichern (DPAPI)
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography"] }
 
 [profile.release]
 opt-level = 3

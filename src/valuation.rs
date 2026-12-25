@@ -166,6 +166,7 @@ fn describe(entry: &market::Entry) -> String {
         (Some(s), _) if s.low < s.high => format!("{name} {:.0} € · {} {unit} · {:.0}–{:.0} €", s.median, s.n, s.low, s.high),
         (Some(s), _) => format!("{name} {:.0} € · {} {unit}", s.median, s.n),
         (None, Some(e)) if e.contains("gesperrt") => format!("{name} gesperrt"),
+        (None, Some(e)) if e.starts_with("API") => format!("{name} {e}"),
         (None, Some(_)) => format!("{name} nicht erreichbar"),
         (None, None) => format!("{name} keine Treffer"),
     };
@@ -173,15 +174,23 @@ fn describe(entry: &market::Entry) -> String {
         lines.push(line("Kleinanzeigen", &entry.ka, &entry.ka_error, "Angebote"));
     }
     if entry.ebay_used {
-        lines.push(line("eBay", &entry.ebay, &entry.ebay_error, "Verkäufe"));
+        if entry.ebay_api {
+            lines.push(line("eBay-API", &entry.ebay, &entry.ebay_error, "Angebote"));
+        } else {
+            lines.push(line("eBay", &entry.ebay, &entry.ebay_error, "Verkäufe"));
+        }
     }
+    let neu = |name: &str, stats: &Option<market::Stats>, error: &Option<String>| match (stats, error) {
+        (Some(s), _) => format!("{name} neu ab {:.0} € · {} {}", s.low, s.n, if s.n == 1 { "Produkt" } else { "Produkte" }),
+        (None, Some(e)) if e.contains("gesperrt") => format!("{name} gesperrt"),
+        (None, Some(_)) => format!("{name} nicht erreichbar"),
+        (None, None) => format!("{name} keine Treffer"),
+    };
     if entry.gh_used {
-        lines.push(match (&entry.gh, &entry.gh_error) {
-            (Some(s), _) => format!("Geizhals neu ab {:.0} € · {} {}", s.low, s.n, if s.n == 1 { "Produkt" } else { "Produkte" }),
-            (None, Some(e)) if e.contains("gesperrt") => "Geizhals gesperrt".into(),
-            (None, Some(_)) => "Geizhals nicht erreichbar".into(),
-            (None, None) => "Geizhals keine Treffer".into(),
-        });
+        lines.push(neu("Geizhals", &entry.gh, &entry.gh_error));
+    }
+    if entry.amz_used {
+        lines.push(neu("Amazon", &entry.amz, &entry.amz_error));
     }
     if entry.stale {
         let days = ((chrono::Utc::now().timestamp() - entry.fetched) as f64 / 86400.0).round().max(1.0);

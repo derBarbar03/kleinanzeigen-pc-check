@@ -1647,16 +1647,48 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
             ui.checkbox(&mut s.market.use_kleinanzeigen, "Kleinanzeigen");
             ui.checkbox(&mut s.market.use_ebay, "eBay verkauft");
             ui.checkbox(&mut s.market.use_geizhals, "Geizhals neu");
+            ui.checkbox(&mut s.market.use_amazon, "Amazon neu");
         });
         ui.end_row();
-        ui.label("Abschlag Kleinanzeigen");
+        // eBay-API: offizieller Weg, wenn eBay die Seite mit verkauften Artikeln sperrt
+        ui.label("eBay-API").on_hover_text(
+            "Kostenloser Schlüssel von developer.ebay.com: Konto anlegen, unter Application Keys ein Production-Schlüsselpaar erzeugen, App ID und Cert ID hier eintragen. \
+             Springt ein, wenn eBay die Seite mit verkauften Artikeln sperrt, und liefert dann gebrauchte Sofortkauf-Angebote aus Deutschland",
+        );
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut s.market.ebay_app_id).hint_text("App ID (Client ID)").desired_width(200.0));
+            ui.add(egui::TextEdit::singleline(&mut s.market.ebay_cert_id).hint_text("Cert ID (Client Secret)").password(true).desired_width(170.0))
+                .on_hover_text("Wird unter Windows verschlüsselt gespeichert, nur dein Windows-Konto kann sie lesen");
+            let ergebnis = ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<std::sync::Arc<std::sync::Mutex<Option<String>>>>(egui::Id::unique("ebay_test")).clone());
+            if ui.add_enabled(!s.market.ebay_app_id.trim().is_empty() && !s.market.ebay_cert_id.trim().is_empty(), egui::Button::new("Testen")).clicked() {
+                let (id, cert) = (s.market.ebay_app_id.clone(), s.market.ebay_cert_id.clone());
+                let (e, ctx) = (ergebnis.clone(), ui.ctx().clone());
+                *e.lock().unwrap() = Some("Prüfe …".into());
+                std::thread::spawn(move || {
+                    let f = pc_check::net::Fetcher::new((0.0, 0.0));
+                    let text = match pc_check::ebay_api::EbayApi::new(&id, &cert).map(|a| a.testen(&f)) {
+                        Some(Ok(n)) => format!("Funktioniert, {n} Angebote zu „rtx 3060“"),
+                        Some(Err(e)) => e,
+                        None => "App ID und Cert ID eintragen".into(),
+                    };
+                    *e.lock().unwrap() = Some(text);
+                    ctx.request_repaint();
+                });
+            }
+            let anzeige = ergebnis.lock().unwrap().clone();
+            if let Some(t) = anzeige {
+                ui.label(RichText::new(&t).small().color(if t.starts_with("Funktioniert") { GREEN } else { theme::TEXT_MUTED }));
+            }
+        });
+        ui.end_row();
+        ui.label("Abschlag auf Angebotspreise");
         ui.add(egui::DragValue::new(&mut s.market.ka_abschlag).range(0.0..=40.0).speed(0.5).suffix(" %")).on_hover_text(
-            "Kleinanzeigen-Preise sind Angebotspreise, verkauft wird oft darunter. Gilt nur, wenn der Wert von Kleinanzeigen kommt, etwa 10 %",
+            "Kleinanzeigen-Preise und eBay-Angebote über die API sind Angebotspreise, verkauft wird oft darunter. eBay-Verkaufspreise bleiben, wie sie sind, etwa 10 %",
         );
         ui.end_row();
         ui.label("Neupreis als Obergrenze");
-        ui.add_enabled(s.market.use_geizhals, egui::Checkbox::without_text(&mut s.market.new_price_cap))
-            .on_hover_text("Gebrauchtwert höchstens so hoch wie der günstigste Neupreis bei Geizhals");
+        ui.add_enabled(s.market.use_geizhals || s.market.use_amazon, egui::Checkbox::without_text(&mut s.market.new_price_cap))
+            .on_hover_text("Gebrauchtwert höchstens so hoch wie der günstigste Neupreis bei Geizhals oder Amazon");
         ui.end_row();
         ui.label("Preisbasis");
         egui::ComboBox::from_id_salt("basis").selected_text(basis_name(s.market.basis)).show_ui(ui, |ui| {
@@ -1995,6 +2027,10 @@ fn part_view(ui: &mut egui::Ui, p: &PartValue) {
             }
             if let Some(u) = &p.gh_url {
                 ui.hyperlink_to(RichText::new("Geizhals ->").small(), u).on_hover_text(u);
+            }
+            if let Some(q) = &p.query {
+                let u = pc_check::amazon::search_url(q);
+                ui.hyperlink_to(RichText::new("Amazon ->").small(), &u).on_hover_text(&u);
             }
         });
     }

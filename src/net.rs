@@ -61,21 +61,57 @@ impl Fetcher {
     }
 
     pub fn get(&self, url: &str) -> Result<String, FetchError> {
+        self.get_with(url, &[])
+    }
+
+    /// POST mit Formulardaten, für Anmeldungen an offiziellen Schnittstellen (eBay-API). Ein Versuch;
+    /// bei 4xx kommt die Antwort des Servers mit, etwa "invalid_client".
+    pub fn post_form(&self, url: &str, headers: &[(&str, &str)], form: &[(&str, &str)]) -> Result<String, FetchError> {
+        self.wait_turn();
+        let mut req = self.agent.post(url);
+        for (k, v) in headers {
+            req = req.set(k, v);
+        }
+        match req.send_form(form) {
+            Ok(r) => r.into_string().map_err(|e| FetchError::Other(e.to_string())),
+            Err(ureq::Error::Status(code, r)) => {
+                let body = r.into_string().unwrap_or_default();
+                Err(FetchError::Other(format!("HTTP {code} {}", body.chars().take(200).collect::<String>())))
+            }
+            Err(e) => Err(FetchError::Other(format!("nicht erreichbar, {e}"))),
+        }
+    }
+
+    /// GET mit zusätzlichen Kopfzeilen, etwa `Authorization` für eine API oder die Währung als Cookie.
+    pub fn get_with(&self, url: &str, headers: &[(&str, &str)]) -> Result<String, FetchError> {
         let mut last_err = String::new();
         for attempt in 0..3u64 {
             self.wait_turn();
-            let resp = self
+            let mut req = self
                 .agent
                 .get(url)
                 .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7")
-                .set("Accept-Language", "de-DE,de;q=0.9,en;q=0.5")
-                .call();
+                .set("Accept-Language", "de-DE,de;q=0.9,en;q=0.5");
+            for (k, v) in headers {
+                req = req.set(k, v);
+            }
+            let resp = req.call();
             match resp {
                 Ok(r) => {
                     let body = r.into_string().map_err(|e| FetchError::Other(e.to_string()))?;
                     let head = body.get(..6000.min(body.len())).unwrap_or("").to_lowercase();
                     // Browser-Prüfungen (Captcha, Cloudflare bei Geizhals) erkennen, nicht umgehen
-                    let challenge = ["captcha", "access denied", "pardon our interruption", "enable javascript and cookies", "sichere verbindung wird überprüft", "just a moment"];
+                    let challenge = [
+                        "captcha",
+                        "access denied",
+                        "pardon our interruption",
+                        "enable javascript and cookies",
+                        "sichere verbindung wird überprüft",
+                        "just a moment",
+                        // Bot-Prüfung von Akamai, etwa bei Amazon
+                        "bm-verify",
+                        "triggerinterstitialchallenge",
+                    ];
                     if challenge.iter().any(|c| head.contains(c))
                         && !body.contains("data-adid")
                         && !body.contains("s-item")

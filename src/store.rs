@@ -148,10 +148,15 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load(dir: &Path) -> Settings {
-        std::fs::read_to_string(dir.join("settings.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        let mut s: Settings = std::fs::read_to_string(dir.join("settings.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        s.market.ebay_cert_id = crate::schutz::auspacken(&s.market.ebay_cert_gespeichert);
+        s
     }
+    /// Speichert die Einstellungen; die Cert-ID der eBay-API nur verschlüsselt
     pub fn save(&self, dir: &Path) {
-        write_atomic(&dir.join("settings.json"), serde_json::to_string_pretty(self).unwrap_or_default().as_bytes());
+        let mut s = self.clone();
+        s.market.ebay_cert_gespeichert = crate::schutz::verpacken(&self.market.ebay_cert_id);
+        write_atomic(&dir.join("settings.json"), serde_json::to_string_pretty(&s).unwrap_or_default().as_bytes());
     }
 }
 
@@ -340,6 +345,24 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cert_id_nicht_im_klartext_unter_windows() {
+        let dir = std::env::temp_dir().join(format!("pc-check-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Settings::default();
+        s.market.ebay_app_id = "App-PRD-1".into();
+        s.market.ebay_cert_id = "PRD-geheim".into();
+        s.save(&dir);
+        let json = std::fs::read_to_string(dir.join("settings.json")).unwrap();
+        assert!(!json.contains("\"ebay_cert_id\""), "Klarfeld gespeichert");
+        if cfg!(windows) {
+            assert!(!json.contains("PRD-geheim"));
+        }
+        let l = Settings::load(&dir);
+        assert_eq!((l.market.ebay_app_id.as_str(), l.market.ebay_cert_id.as_str()), ("App-PRD-1", "PRD-geheim"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     #[test]

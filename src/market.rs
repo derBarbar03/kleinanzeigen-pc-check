@@ -1,4 +1,5 @@
-//! Marktpreise ausschließlich aus Kleinanzeigen (aktuelle Angebote) und eBay (verkaufte Artikel).
+//! Marktpreise aus Kleinanzeigen (aktuelle Angebote) und eBay (verkaufte Artikel, sonst Angebote über die eBay-API),
+//! Neupreise als Obergrenze von Geizhals und Amazon.
 //!
 //! Für jedes Teil wird eine Suchanfrage gebaut. Aus den Treffern zählen nur Titel, die genau dieses Teil
 //! beschreiben (gleiche Modellnummer, keine Komplett-PCs/Bundles/Gesuche/Defekte). Wert = robuster Median.
@@ -6,7 +7,8 @@
 use crate::extract::{board, cpu, extract};
 use crate::model::{Category, Extraction, Part, RamKind, StorageKind};
 use crate::net::{FetchError, Fetcher};
-use crate::{ebay, geizhals, kleinanzeigen};
+use crate::ebay_api::EbayApi;
+use crate::{amazon, ebay, geizhals, kleinanzeigen};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -76,6 +78,18 @@ pub struct Entry {
     pub gh_error: Option<String>,
     #[serde(default)]
     pub gh_used: bool,
+    /// eBay-Werte kamen über die eBay-API: Angebotspreise statt Verkäufe
+    #[serde(default)]
+    pub ebay_api: bool,
+    /// Amazon.de: Neupreise je passendem Produkt
+    #[serde(default)]
+    pub amz: Option<Stats>,
+    #[serde(default)]
+    pub amz_seen: usize,
+    #[serde(default)]
+    pub amz_error: Option<String>,
+    #[serde(default)]
+    pub amz_used: bool,
     /// Version der Treffer-Regeln, mit der der Wert ermittelt wurde
     #[serde(default)]
     pub rules: u32,
@@ -108,6 +122,14 @@ pub struct MarketSettings {
     pub new_price_cap: bool,
     pub basis: PriceBasis,
     pub min_samples: usize,
+    /// Neupreise auch von Amazon.de
+    pub use_amazon: bool,
+    /// eBay-API: App-ID (Client ID) eines eigenen Schlüssels von developer.ebay.com
+    pub ebay_app_id: String,
+    /// Cert-ID (Client Secret), nur im Speicher. Gespeichert wird sie verschlüsselt in `ebay_cert_gespeichert`
+    #[serde(skip)]
+    pub ebay_cert_id: String,
+    pub ebay_cert_gespeichert: String,
     pub cache_days: f64,
     pub max_lookups_per_cycle: usize,
     /// Abschlag in Prozent auf Kleinanzeigen-Preise: Das sind Angebotspreise, verkauft wird oft darunter
@@ -127,6 +149,10 @@ impl Default for MarketSettings {
             cache_days: 3.0,
             max_lookups_per_cycle: 120,
             ka_abschlag: 0.0,
+            use_amazon: true,
+            ebay_app_id: String::new(),
+            ebay_cert_id: String::new(),
+            ebay_cert_gespeichert: String::new(),
         }
     }
 }
@@ -519,6 +545,10 @@ pub struct MarketService {
     pub ka_blocked: Mutex<bool>,
     pub ebay_blocked: Mutex<bool>,
     pub gh_blocked: Mutex<bool>,
+    /// Amazon prüft nur ab und zu: nach einer Prüfung 30 Minuten Pause statt bis zum nächsten Start
+    pub amz_blocked: Mutex<Option<std::time::Instant>>,
+    /// eBay-API mit angemeldetem Zugang, neu gebaut, wenn sich der Schlüssel ändert
+    ebay_api: Mutex<Option<Arc<EbayApi>>>,
 }
 
 fn now() -> i64 {
@@ -547,7 +577,18 @@ impl MarketService {
             ka_blocked: Mutex::new(false),
             ebay_blocked: Mutex::new(false),
             gh_blocked: Mutex::new(false),
+            amz_blocked: Mutex::new(None),
+            ebay_api: Mutex::new(None),
         }
+    }
+
+    /// eBay-API zum eingestellten Schlüssel, `None` ohne Schlüssel
+    fn ebay_api(&self, s: &MarketSettings) -> Option<Arc<EbayApi>> {
+        let mut api = self.ebay_api.lock().unwrap();
+        if !api.as_ref().is_some_and(|a| a.gleich(&s.ebay_app_id, &s.ebay_cert_id)) {
+            *api = EbayApi::new(&s.ebay_app_id, &s.ebay_cert_id).map(Arc::new);
+        }
+        api.clone()
     }
 
     pub fn set_priority(&self, on: bool) {
@@ -615,7 +656,7 @@ impl MarketService {
         let c = self.cache.lock().unwrap();
         let mut e = c.get(&q.key)?.clone();
         // Leere Ergebnisse und Einträge mit Abruffehlern (z.B. eBay-Sperre) nur einen Tag merken
-        let short = (e.ka.is_none() && e.ebay.is_none()) || e.ka_error.is_some() || e.ebay_error.is_some() || e.gh_error.is_some();
+        let short = (e.ka.is_none() && e.ebay.is_none()) || e.ka_error.is_some() || e.ebay_error.is_some() || e.gh_error.is_some() || e.amz_error.is_some();
         let ttl = if short { s.cache_days.min(1.0) } else { s.cache_days };
         e.stale = (now() - e.fetched) as f64 > ttl * 86400.0 || e.rules < MATCH_RULES;
         Some(e)
@@ -642,6 +683,7 @@ impl MarketService {
         entry.ka_used = s.use_kleinanzeigen;
         entry.ebay_used = s.use_ebay;
         entry.gh_used = s.use_geizhals;
+        entry.amz_used = s.use_amazon;
         entry.rules = MATCH_RULES;
         if s.use_kleinanzeigen && *self.ka_blocked.lock().unwrap() {
             entry.ka_error = Some("gesperrt".into());
@@ -649,6 +691,8 @@ impl MarketService {
         if s.use_ebay && *self.ebay_blocked.lock().unwrap() {
             entry.ebay_error = Some("gesperrt".into());
         }
+        // Neupreise: Zubehör wie Kühler oder Halterungen zum Modell zählt nicht
+        let neu_passt = |t: &str| title_matches(&q.matcher, t) && crate::extract::misc::nur_zubehoer(&t.to_lowercase()).is_none();
         if s.use_kleinanzeigen && !*self.ka_blocked.lock().unwrap() {
             match self.fetcher.get(&kleinanzeigen::market_search_url(&q.text)) {
                 Ok(html) => {
@@ -703,6 +747,21 @@ impl MarketService {
                 }
             }
         }
+        // Sperrt eBay die Seite mit verkauften Artikeln, springt die offizielle API ein, wenn ein Schlüssel eingetragen ist
+        if s.use_ebay && *self.ebay_blocked.lock().unwrap() {
+            if let Some(api) = self.ebay_api(&s) {
+                match api.search(&self.fetcher, &q.text) {
+                    Ok(items) => {
+                        entry.ebay_seen = items.len();
+                        let prices: Vec<(String, f64)> = items.into_iter().filter(|(t, p)| *p >= 5.0 && title_matches(&q.matcher, t)).collect();
+                        entry.ebay = robust_stats(prices).filter(|st| st.n >= s.min_samples);
+                        entry.ebay_api = true;
+                        entry.ebay_error = None;
+                    }
+                    Err(e) => entry.ebay_error = Some(format!("API: {e}")),
+                }
+            }
+        }
         if s.use_geizhals {
             if *self.gh_blocked.lock().unwrap() {
                 entry.gh_error = Some("gesperrt".into());
@@ -711,7 +770,7 @@ impl MarketService {
                     Ok(html) => {
                         let items = geizhals::parse_results(&html);
                         entry.gh_seen = items.len();
-                        let prices: Vec<(String, f64)> = items.into_iter().filter(|(t, p)| *p >= 5.0 && title_matches(&q.matcher, t)).collect();
+                        let prices: Vec<(String, f64)> = items.into_iter().filter(|(t, p)| *p >= 5.0 && neu_passt(t)).collect();
                         // Neupreise schwanken wenig: schon ein passendes Produkt reicht
                         entry.gh = robust_stats(prices);
                     }
@@ -724,8 +783,31 @@ impl MarketService {
                 }
             }
         }
+        if s.use_amazon {
+            let pause = self.amz_blocked.lock().unwrap().is_some_and(|bis| std::time::Instant::now() < bis);
+            if pause {
+                entry.amz_error = Some("gesperrt".into());
+            } else {
+                match self.fetcher.get_with(&amazon::search_url(&q.text), &[amazon::WAEHRUNG]) {
+                    Ok(html) => {
+                        let items = amazon::parse_results(&html);
+                        entry.amz_seen = items.len();
+                        entry.amz = robust_stats(items.into_iter().filter(|(t, p)| *p >= 5.0 && neu_passt(t)).collect());
+                    }
+                    Err(e) => {
+                        if matches!(e, FetchError::Blocked(_)) {
+                            *self.amz_blocked.lock().unwrap() = Some(std::time::Instant::now() + std::time::Duration::from_secs(30 * 60));
+                        }
+                        entry.amz_error = Some(e.to_string());
+                    }
+                }
+            }
+        }
         // Netzwerkfehler nicht als "keine Daten" speichern; dann lieber den alten Wert behalten
-        let failed = (entry.ka_error.is_some() || !s.use_kleinanzeigen) && (entry.ebay_error.is_some() || !s.use_ebay) && (entry.gh_error.is_some() || !s.use_geizhals);
+        let failed = (entry.ka_error.is_some() || !s.use_kleinanzeigen)
+            && (entry.ebay_error.is_some() || !s.use_ebay)
+            && (entry.gh_error.is_some() || !s.use_geizhals)
+            && (entry.amz_error.is_some() || !s.use_amazon);
         if failed {
             if let Some(old) = cached {
                 return Lookup::Found(Box::new(old));
@@ -741,22 +823,32 @@ impl MarketService {
 /// Gebrauchtwert gemäß Preisbasis, auf Wunsch begrenzt auf den günstigsten Neupreis von Geizhals.
 /// Ohne Gebrauchtpreise gibt es keinen Wert: Ein Neupreis allein sagt nichts über den Gebrauchtwert.
 pub fn value(entry: &Entry, settings: &MarketSettings) -> Option<(f64, String)> {
-    let (mut v, mut src) = choose(entry, settings.basis)?;
-    // Angebotspreise von Kleinanzeigen auf Wunsch abwerten, eBay-Verkaufspreise bleiben
-    if src == "Kleinanzeigen" && settings.ka_abschlag > 0.0 {
-        v = (v * (1.0 - settings.ka_abschlag / 100.0)).round();
-        src = format!("Kleinanzeigen -{:.0} %", settings.ka_abschlag);
-    }
-    match entry.gh.as_ref() {
-        Some(gh) if settings.new_price_cap && gh.low < v => Some((gh.low.round(), "Neupreis".into())),
+    let (v, src) = choose_mit_abschlag(entry, settings.basis, settings.ka_abschlag)?;
+    // Günstigster Neupreis von Geizhals oder Amazon als Obergrenze
+    let neu = [entry.gh.as_ref(), entry.amz.as_ref()].into_iter().flatten().map(|s| s.low).min_by(f64::total_cmp);
+    match neu {
+        Some(n) if settings.new_price_cap && n < v => Some((n.round(), "Neupreis".into())),
         _ => Some((v, src)),
     }
 }
 
 /// Wert gemäß Preisbasis aus einem Cache-Eintrag.
 pub fn choose(entry: &Entry, basis: PriceBasis) -> Option<(f64, String)> {
-    let ka = entry.ka.as_ref().map(|s| (s.median, "Kleinanzeigen".to_string()));
-    let eb = entry.ebay.as_ref().map(|s| (s.median, "eBay".to_string()));
+    choose_mit_abschlag(entry, basis, 0.0)
+}
+
+/// Wie `choose`, Angebotspreise (Kleinanzeigen, eBay über die API) um `abschlag` Prozent abgewertet.
+/// eBay-Verkaufspreise bleiben, wie sie sind.
+pub fn choose_mit_abschlag(entry: &Entry, basis: PriceBasis, abschlag: f64) -> Option<(f64, String)> {
+    let angebot = |median: f64, name: &str| {
+        if abschlag > 0.0 {
+            ((median * (1.0 - abschlag / 100.0)).round(), format!("{name} -{abschlag:.0} %"))
+        } else {
+            (median, name.to_string())
+        }
+    };
+    let ka = entry.ka.as_ref().map(|s| angebot(s.median, "Kleinanzeigen"));
+    let eb = entry.ebay.as_ref().map(|s| if entry.ebay_api { angebot(s.median, "eBay-Angebote") } else { (s.median, "eBay".to_string()) });
     match (ka, eb, basis) {
         (None, None, _) => None,
         (Some(k), None, _) => Some(k),
@@ -780,6 +872,13 @@ mod tests {
         // eBay-Verkaufspreise bleiben, wie sie sind
         let eb = Entry { ebay: Some(Stats { median: 190.0, n: 8, low: 170.0, high: 210.0, examples: vec![] }), ..e };
         assert_eq!(value(&eb, &s), Some((190.0, "eBay".into())));
+        // eBay über die API: Angebotspreise, also auch mit Abschlag
+        let api = Entry { ebay_api: true, ..eb.clone() };
+        assert_eq!(value(&api, &s), Some((171.0, "eBay-Angebote -10 %".into())));
+        // Neupreis von Amazon als Obergrenze
+        let s2 = MarketSettings { new_price_cap: true, ..MarketSettings::default() };
+        let amz = Entry { amz: Some(Stats { median: 179.0, n: 3, low: 165.0, high: 199.0, examples: vec![] }), ..eb };
+        assert_eq!(value(&amz, &s2), Some((165.0, "Neupreis".into())));
     }
 
     use super::*;
