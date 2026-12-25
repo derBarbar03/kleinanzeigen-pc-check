@@ -192,6 +192,8 @@ pub struct AdRecord {
     pub zustand: String,
     /// Gewerblicher Verkäufer
     pub haendler: bool,
+    /// zuletzt direkt aufgerufen, um zu prüfen, ob die Anzeige noch online ist (Teile-Anzeigen)
+    pub geprueft: i64,
     /// Vom Nutzer gemerkt
     pub starred: bool,
     /// Vom Nutzer ausgeblendet: erscheint nur noch unter "Ausgeblendet"
@@ -260,11 +262,48 @@ pub fn posted_ts(posted: &str, reference: Option<&str>) -> i64 {
     Local.from_local_datetime(&dt).single().map(|d| d.timestamp()).unwrap_or(0)
 }
 
+/// Vermutlich verkauftes Einzelteil: Die Anzeige verschwand höchstens 30 Tage nach dem Einstellen
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Verkauf {
+    /// Suchbegriff des Teils, etwa "rtx 3070 ti"
+    pub suche: String,
+    /// letzter Preis der Anzeige
+    pub preis: f64,
+    /// als verschwunden erkannt (Unix-Zeit)
+    pub datum: i64,
+    /// Tage online
+    pub tage: i64,
+    pub titel: String,
+}
+
+/// Höchstens so lange online, damit das Verschwinden als Verkauf zählt
+pub const VERKAUF_MAX_TAGE: i64 = 30;
+
+/// Vermutlich verkauft? Einzelteil mit Preis und einem Teil mit Suchbegriff, ohne Gesuch, Tausch, Defekt oder Zubehör,
+/// höchstens `VERKAUF_MAX_TAGE` online. Dann der Verkauf.
+pub fn verkauf_aus(a: &AdRecord, jetzt: i64) -> Option<Verkauf> {
+    let f = &a.extraction.flags;
+    if !a.teil || f.wanted || f.trade || f.defect || f.multi || f.zubehoer.is_some() || a.posted_ts <= 0 {
+        return None;
+    }
+    if crate::valuation::art(&a.extraction) != crate::valuation::Art::Einzelteil {
+        return None;
+    }
+    let teile: Vec<_> = a.valuation.parts.iter().filter(|p| p.origin == crate::valuation::Origin::Listed && p.query.is_some()).collect();
+    let tage = (jetzt - a.posted_ts) / 86_400;
+    if teile.len() != 1 || !(0..=VERKAUF_MAX_TAGE).contains(&tage) {
+        return None;
+    }
+    Some(Verkauf { suche: teile[0].query.clone()?, preis: a.price.filter(|p| *p >= 5.0)?, datum: jetzt, tage, titel: a.title.clone() })
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct StoreFile {
     version: u32,
     ads: Vec<AdRecord>,
+    verkaeufe: Vec<Verkauf>,
     queue: Vec<AdSummary>,
     last_full_scan: i64,
     home: Option<(f64, f64)>,
@@ -280,6 +319,8 @@ pub struct Store {
     /// Mittelpunkt des Suchorts
     pub home: Option<(f64, f64)>,
     pub routes: HashMap<String, Travel>,
+    /// vermutlich verkaufte Einzelteile, das letzte Jahr
+    pub verkaeufe: Vec<Verkauf>,
 }
 
 impl Store {
@@ -293,7 +334,7 @@ impl Store {
                 StoreFile { ads, ..Default::default() }
             }
         };
-        Store { path, ads: file.ads, queue: file.queue, last_full_scan: file.last_full_scan, home: file.home, routes: file.routes }
+        Store { path, ads: file.ads, queue: file.queue, last_full_scan: file.last_full_scan, home: file.home, routes: file.routes, verkaeufe: file.verkaeufe }
     }
 
     pub fn save(&self) {
@@ -304,6 +345,7 @@ impl Store {
             last_full_scan: self.last_full_scan,
             home: self.home,
             routes: self.routes.clone(),
+            verkaeufe: self.verkaeufe.clone(),
         };
         save_gz(&self.path, &file);
         // alte unkomprimierte Datei nach erfolgreicher Umstellung entfernen
@@ -334,6 +376,15 @@ impl Store {
         }
     }
 
+    /// Verkäufe merken, höchstens ein Jahr und 3000 Stück
+    pub fn verkaeufe_merken(&mut self, neu: Vec<Verkauf>) {
+        self.verkaeufe.extend(neu);
+        let grenze = now_ts() - 365 * 86_400;
+        self.verkaeufe.retain(|v| v.datum > grenze);
+        let zu_viel = self.verkaeufe.len().saturating_sub(3000);
+        self.verkaeufe.drain(..zu_viel);
+    }
+
     /// Anzeigen löschen, die länger als `days` nicht mehr online sind.
     pub fn prune_gone(&mut self, days: u32) -> usize {
         let limit = now_ts() - days as i64 * 86400;
@@ -345,6 +396,44 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn verschwundenes_einzelteil_als_verkauf() {
+        use crate::valuation::{Origin, PartValue};
+        let jetzt = 1_800_000_000;
+        let mut a = AdRecord { teil: true, title: "RTX 3070 Ti FE".into(), price: Some(320.0), posted_ts: jetzt - 5 * 86_400, ..Default::default() };
+        a.extraction = crate::extract::extract("RTX 3070 Ti Founders Edition", "");
+        crate::valuation::nur_titel_teile(&mut a.extraction);
+        a.valuation.parts = vec![PartValue {
+            category: crate::model::Category::Gpu,
+            label: "NVIDIA GeForce RTX 3070 Ti".into(),
+            origin: Origin::Listed,
+            value: Some(380.0),
+            source: String::new(),
+            detail: String::new(),
+            note: None,
+            evidence: String::new(),
+            query: Some("rtx 3070 ti".into()),
+            ka_url: None,
+            ebay_url: None,
+            gh_url: None,
+            stale: false,
+        }];
+        let v = verkauf_aus(&a, jetzt).expect("Verkauf");
+        assert_eq!((v.suche.as_str(), v.preis, v.tage), ("rtx 3070 ti", 320.0, 5));
+        // Zu lange online: eher abgelaufen als verkauft
+        assert!(verkauf_aus(&AdRecord { posted_ts: jetzt - 40 * 86_400, ..a.clone() }, jetzt).is_none());
+        // Tausch, ohne Preis, keine Teile-Anzeige
+        let mut t = a.clone();
+        t.extraction.flags.trade = true;
+        assert!(verkauf_aus(&t, jetzt).is_none());
+        assert!(verkauf_aus(&AdRecord { price: None, ..a.clone() }, jetzt).is_none());
+        assert!(verkauf_aus(&AdRecord { teil: false, ..a.clone() }, jetzt).is_none());
+        // Bundle mit zwei Teilen zählt nicht
+        let mut b = a.clone();
+        b.extraction = crate::extract::extract("Ryzen 5 5600X + RTX 3070 Ti Bundle", "");
+        assert!(verkauf_aus(&b, jetzt).is_none());
+    }
+
     #[test]
     fn cert_id_nicht_im_klartext_unter_windows() {
         let dir = std::env::temp_dir().join(format!("pc-check-test-{}", std::process::id()));

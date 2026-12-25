@@ -24,6 +24,25 @@ impl std::fmt::Display for FetchError {
     }
 }
 
+/// Seite einer Bot-Prüfung (Captcha, Cloudflare, Akamai)? Geprüft wird nur der Anfang der Seite.
+pub fn ist_pruefung(body: &str) -> bool {
+    let head = body.get(..6000.min(body.len())).unwrap_or("").to_lowercase();
+    PRUEFUNG.iter().any(|c| head.contains(c))
+}
+
+const PRUEFUNG: [&str; 9] = [
+    "captcha",
+    "access denied",
+    "pardon our interruption",
+    "enable javascript and cookies",
+    "sichere verbindung wird überprüft",
+    "just a moment",
+    // Bot-Prüfung von Akamai, etwa bei Amazon
+    "bm-verify",
+    "triggerinterstitialchallenge",
+    "api-services-support@amazon.com",
+];
+
 pub struct Fetcher {
     agent: ureq::Agent,
     /// Mindest- und Höchstpause zwischen zwei Anfragen (Sekunden)
@@ -99,20 +118,8 @@ impl Fetcher {
             match resp {
                 Ok(r) => {
                     let body = r.into_string().map_err(|e| FetchError::Other(e.to_string()))?;
-                    let head = body.get(..6000.min(body.len())).unwrap_or("").to_lowercase();
-                    // Browser-Prüfungen (Captcha, Cloudflare bei Geizhals) erkennen, nicht umgehen
-                    let challenge = [
-                        "captcha",
-                        "access denied",
-                        "pardon our interruption",
-                        "enable javascript and cookies",
-                        "sichere verbindung wird überprüft",
-                        "just a moment",
-                        // Bot-Prüfung von Akamai, etwa bei Amazon
-                        "bm-verify",
-                        "triggerinterstitialchallenge",
-                    ];
-                    if challenge.iter().any(|c| head.contains(c))
+                    // Browser-Prüfungen (Captcha, Cloudflare bei Geizhals, Akamai bei Amazon) erkennen, nicht umgehen
+                    if ist_pruefung(&body)
                         && !body.contains("data-adid")
                         && !body.contains("s-item")
                         && !body.contains("s-card")
@@ -127,6 +134,16 @@ impl Fetcher {
                     return Err(FetchError::Blocked(format!("HTTP {code}")));
                 }
                 Err(ureq::Error::Status(404, _)) => return Err(FetchError::NotFound),
+                // Zu viele Anfragen: nicht nachhaken, sondern als Sperre behandeln
+                Err(ureq::Error::Status(429, _)) => return Err(FetchError::Blocked("HTTP 429".into())),
+                // 503 mit Bot-Prüfung (etwa Amazon) ist eine Sperre, kein Serverfehler
+                Err(ureq::Error::Status(503, r)) => {
+                    if ist_pruefung(&r.into_string().unwrap_or_default()) {
+                        return Err(FetchError::Blocked("HTTP 503".into()));
+                    }
+                    last_err = "HTTP 503".into();
+                    std::thread::sleep(Duration::from_secs(20 * (attempt + 1)));
+                }
                 Err(ureq::Error::Status(code, _)) => {
                     last_err = format!("HTTP {code}");
                     std::thread::sleep(Duration::from_secs(20 * (attempt + 1)));
@@ -138,5 +155,15 @@ impl Fetcher {
             }
         }
         Err(FetchError::Other(format!("nicht erreichbar, {last_err}")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pruefseiten_erkennen() {
+        assert!(super::ist_pruefung("<html><title>Robot Check</title><form action=\"/errors/validateCaptcha\">"));
+        assert!(super::ist_pruefung("<script>xhr.send(JSON.stringify({\"bm-verify\": \"AAQ\"}))</script>"));
+        assert!(!super::ist_pruefung("<html><h1 id=\"viewad-title\">RTX 3070</h1></html>"));
     }
 }

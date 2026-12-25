@@ -97,6 +97,9 @@ pub struct Entry {
     /// älter als die eingestellte Merkdauer – wird bei Gelegenheit aufgefrischt
     #[serde(skip)]
     pub stale: bool,
+    /// Kleinanzeigen verkauft: von PC-Check beobachtete, vermutlich verkaufte Einzelteile (nicht im Cache, kommt frisch dazu)
+    #[serde(skip)]
+    pub kv: Option<Stats>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -549,7 +552,12 @@ pub struct MarketService {
     pub amz_blocked: Mutex<Option<std::time::Instant>>,
     /// eBay-API mit angemeldetem Zugang, neu gebaut, wenn sich der Schlüssel ändert
     ebay_api: Mutex<Option<Arc<EbayApi>>>,
+    /// beobachtete Verkäufe je Suchbegriff: Titel und Preis, das letzte halbe Jahr
+    verkauft: Mutex<HashMap<String, Vec<(String, f64)>>>,
 }
+
+/// Ab so vielen beobachteten Verkäufen gilt deren Median statt der Angebotspreise von Kleinanzeigen
+pub const MIN_VERKAEUFE: usize = 3;
 
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
@@ -579,7 +587,24 @@ impl MarketService {
             gh_blocked: Mutex::new(false),
             amz_blocked: Mutex::new(None),
             ebay_api: Mutex::new(None),
+            verkauft: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Beobachtete Verkäufe übernehmen, nur das letzte halbe Jahr
+    pub fn verkaeufe_setzen(&self, v: &[crate::store::Verkauf]) {
+        let grenze = now() - 182 * 86_400;
+        let mut m: HashMap<String, Vec<(String, f64)>> = HashMap::new();
+        for x in v.iter().filter(|x| x.datum > grenze) {
+            m.entry(x.suche.clone()).or_default().push((x.titel.clone(), x.preis));
+        }
+        *self.verkauft.lock().unwrap() = m;
+    }
+
+    /// Median der beobachteten Verkäufe zum Suchbegriff, ab `MIN_VERKAEUFE`
+    pub fn verkauft(&self, suche: &str) -> Option<Stats> {
+        let v = self.verkauft.lock().unwrap().get(suche).cloned()?;
+        robust_stats(v).filter(|s| s.n >= MIN_VERKAEUFE)
     }
 
     /// eBay-API zum eingestellten Schlüssel, `None` ohne Schlüssel
@@ -847,7 +872,11 @@ pub fn choose_mit_abschlag(entry: &Entry, basis: PriceBasis, abschlag: f64) -> O
             (median, name.to_string())
         }
     };
-    let ka = entry.ka.as_ref().map(|s| angebot(s.median, "Kleinanzeigen"));
+    // Beobachtete Verkäufe schlagen Angebotspreise
+    let ka = match &entry.kv {
+        Some(kv) => Some((kv.median, "Kleinanzeigen verkauft".to_string())),
+        None => entry.ka.as_ref().map(|s| angebot(s.median, "Kleinanzeigen")),
+    };
     let eb = entry.ebay.as_ref().map(|s| if entry.ebay_api { angebot(s.median, "eBay-Angebote") } else { (s.median, "eBay".to_string()) });
     match (ka, eb, basis) {
         (None, None, _) => None,
@@ -879,6 +908,9 @@ mod tests {
         let s2 = MarketSettings { new_price_cap: true, ..MarketSettings::default() };
         let amz = Entry { amz: Some(Stats { median: 179.0, n: 3, low: 165.0, high: 199.0, examples: vec![] }), ..eb };
         assert_eq!(value(&amz, &s2), Some((165.0, "Neupreis".into())));
+        // Beobachtete Verkäufe gehen vor Kleinanzeigen-Angeboten, ohne Abschlag
+        let kv = Entry { ka: Some(Stats { median: 200.0, n: 10, low: 150.0, high: 250.0, examples: vec![] }), kv: Some(Stats { median: 160.0, n: 4, low: 140.0, high: 175.0, examples: vec![] }), ..Default::default() };
+        assert_eq!(value(&kv, &s), Some((160.0, "Kleinanzeigen verkauft".into())));
     }
 
     use super::*;

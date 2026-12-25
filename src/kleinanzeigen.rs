@@ -301,6 +301,12 @@ pub fn zustand_aus_seite(html: &str) -> String {
     }
 }
 
+/// Ist die Anzeige weg? Kleinanzeigen leitet gelöschte Anzeigen auf die Suche der Kategorie um: Die Seite enthält
+/// dann Suchtreffer, aber keine Anzeige. Andere unerwartete Seiten zählen nicht als weg.
+pub fn anzeige_weg(html: &str) -> bool {
+    !html.contains("viewad-title") && html.contains("data-adid")
+}
+
 /// Liegt die Anzeige in "PC-Zubehör & Software"? Die Kategorie steht in der Adresse: ".../3607067249-225-9268"
 pub fn ist_teile_url(url: &str) -> bool {
     url.contains(&format!("-{TEILE_ID}-"))
@@ -354,6 +360,9 @@ mod tests {
         assert_eq!(zustand_aus_seite("<html></html>"), "");
         assert!(!parse_ad_page("<html><h1 id=\"viewad-title\">PC</h1></html>").versand);
         assert!(ist_teile_url("https://www.kleinanzeigen.de/s-anzeige/rtx-3070-ti/3607067249-225-9268"));
+        assert!(!anzeige_weg(html));
+        assert!(anzeige_weg(r#"<html><article class="aditem" data-adid="1">RTX</article></html>"#));
+        assert!(!anzeige_weg("<html>Wartungsarbeiten</html>"), "nur mit Beweis als weg");
         assert!(!ist_teile_url("https://www.kleinanzeigen.de/s-anzeige/gaming-pc/3605798768-228-8209"));
     }
 

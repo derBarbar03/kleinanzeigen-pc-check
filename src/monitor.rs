@@ -344,6 +344,9 @@ impl State {
         if !self.stop_requested() {
             new_total += self.scan_versand()?;
         }
+        if !self.stop_requested() {
+            self.pruefe_teile()?;
+        }
         if full && !self.stop_requested() {
             let now = now_ts();
             let mut gone = 0;
@@ -439,6 +442,58 @@ impl State {
             self.log(format!("{neu} neue Einzelteile und Bundles"));
         }
         Ok(neu)
+    }
+
+    /// Teile-Anzeigen, die in der Suche nicht mehr auftauchen, direkt aufrufen. Ist eine weg, war sie meist verkauft:
+    /// Einzelteile, die höchstens 30 Tage online waren, zählen als beobachteter Verkauf. Höchstens 6 Abrufe je Runde,
+    /// jede Anzeige höchstens alle 2 Tage, nur die der letzten 45 Tage.
+    fn pruefe_teile(&mut self) -> Result<(), FetchError> {
+        let now = now_ts();
+        let mut kandidaten: Vec<(i64, String, String)> = self
+            .store
+            .ads
+            .iter()
+            .filter(|a| a.teil && a.gone_since.is_none() && now - a.last_seen > 86_400 && now - a.geprueft > 2 * 86_400 && now - a.posted_ts < 45 * 86_400)
+            .map(|a| (a.geprueft, a.id.clone(), a.url.clone()))
+            .collect();
+        kandidaten.sort();
+        let mut verkauft = Vec::new();
+        let mut weg_ids = Vec::new();
+        for (_, id, url) in kandidaten.into_iter().take(6) {
+            self.poll_commands();
+            if self.stop_requested() {
+                break;
+            }
+            let weg = match self.fetcher.get(&url) {
+                Ok(html) => kleinanzeigen::anzeige_weg(&html),
+                Err(FetchError::NotFound) => true,
+                Err(e @ FetchError::Blocked(_)) => return Err(e),
+                Err(_) => continue,
+            };
+            if let Some(a) = self.store.get_mut(&id) {
+                a.geprueft = now;
+                if weg {
+                    a.gone_since = Some(now);
+                    verkauft.extend(crate::store::verkauf_aus(a, now));
+                    weg_ids.push(id.clone());
+                } else {
+                    // Noch online, nur in der Suche weiter unten
+                    a.last_seen = now;
+                }
+            }
+        }
+        // Status "nicht mehr online" in der Oberfläche aktualisieren
+        for id in weg_ids {
+            if let Some(a) = self.store.ads.iter().find(|a| a.id == id) {
+                self.emit(Event::Ad(Box::new(a.clone())));
+            }
+        }
+        if !verkauft.is_empty() {
+            self.log(format!("{} Einzelteile vermutlich verkauft: {}", verkauft.len(), verkauft.iter().map(|v| format!("{} {:.0} €", v.suche, v.preis)).collect::<Vec<_>>().join(", ")));
+            self.store.verkaeufe_merken(verkauft);
+            self.market.verkaeufe_setzen(&self.store.verkaeufe);
+        }
+        Ok(())
     }
 
     /// Suchaufträge mit "bundesweit mit Versand": je Auftrag die neueste Seite der bundesweiten Suche. Treffer kommen in die
@@ -862,6 +917,7 @@ pub fn spawn(settings: Settings, dir: PathBuf, market: Arc<MarketService>, fetch
             running: false,
             shutdown: false,
         };
+        st.market.verkaeufe_setzen(&st.store.verkaeufe);
         // Gespeicherte Anzeigen mit gespeicherten Preisen bewerten – ohne Netzabruf
         let mut ads = std::mem::take(&mut st.store.ads);
         for rec in ads.iter_mut() {

@@ -170,6 +170,9 @@ fn describe(entry: &market::Entry) -> String {
         (None, Some(_)) => format!("{name} nicht erreichbar"),
         (None, None) => format!("{name} keine Treffer"),
     };
+    if let Some(kv) = &entry.kv {
+        lines.push(format!("Kleinanzeigen verkauft {:.0} € · {} beobachtet · {:.0}–{:.0} €", kv.median, kv.n, kv.low, kv.high));
+    }
     if entry.ka_used {
         lines.push(line("Kleinanzeigen", &entry.ka, &entry.ka_error, "Angebote"));
     }
@@ -265,6 +268,8 @@ fn priced(market: &MarketService, item: Item, allow_fetch: bool) -> (PartValue, 
             (pv, true)
         }
         Lookup::Found(entry) => {
+            let mut entry = *entry;
+            entry.kv = market.verkauft(&q.text);
             pv.detail = describe(&entry);
             pv.stale = entry.stale;
             match market::value(&entry, &settings) {

@@ -135,6 +135,11 @@ Für jedes erkannte Teil baut die App eine Suche (z.B. „rtx 3060“, „16gb d
 - **eBay**: verkaufte, gebrauchte Artikel, also tatsächlich gezahlte Preise. Sperrt eBay diese Seite und ist ein Schlüssel für die
   eBay-API eingetragen (siehe unten), kommen stattdessen gebrauchte Sofortkauf-Angebote aus Deutschland über die offizielle API.
   Die Quelle heißt dann „eBay-Angebote“, und der Abschlag auf Angebotspreise gilt auch für sie.
+- **Kleinanzeigen verkauft**: von PC-Check selbst beobachtet. Taucht eine Teile-Anzeige in der Suche nicht mehr auf, ruft die App
+  sie direkt auf (höchstens 6 je Runde, jede höchstens alle 2 Tage). Ist sie gelöscht und war sie höchstens 30 Tage online, gilt
+  ihr letzter Preis als vermutlicher Verkauf. Ab 3 solchen Verkäufen eines Teils im letzten halben Jahr ersetzt deren Median die
+  Angebotspreise von Kleinanzeigen, ohne Abschlag. Ob eine gelöschte Anzeige wirklich verkauft wurde, weiß die App nicht; gezählt
+  werden nur Einzelteile ohne Tausch, Defekt oder Zubehör. Die Werte sammeln sich mit der Zeit, am Anfang gibt es noch keine.
 - **Amazon.de**: günstigster Neupreis je passendem Produkt, ohne Werbung, generalüberholte und gebrauchte Ware. Für ältere Teile
   sind die Preise oft absurd hoch, das schadet als Obergrenze nicht, es zählt immer der niedrigere Neupreis.
 - **Geizhals**: günstigster Neupreis je passendem Produkt bei Händlern in Deutschland. Ein gebrauchtes Teil ist höchstens so viel
