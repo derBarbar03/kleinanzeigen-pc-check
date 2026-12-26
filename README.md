@@ -127,6 +127,12 @@ Downloads, mit Semikolon für Excel.
 | Einstellungen | Ort, Umkreis, Intervall, Preisquellen, Preisbasis, Deal-Schwellen, Telegram |
 | Protokoll | Was die App gerade tut |
 
+## Zusammen mit der App Verkauf
+
+Die App **Verkauf** (eigenes Repo `derBarbar03/Verkauf-App`) liest den Bestand und baut daraus Inserate für eBay und Kleinanzeigen.
+Markiert sie ein Teil als inseriert, liest PC-Check den Bestand innerhalb von zwei Sekunden neu ein, auch während es läuft.
+Eigene ungespeicherte Änderungen im Bestand gehen dabei vor.
+
 ## Teilepreise
 
 Die Seite **Teilepreise** in der Seitenleiste listet alle Teile, deren Preise PC-Check schon abgefragt hat: Marktwert mit Quelle,

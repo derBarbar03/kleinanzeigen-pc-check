@@ -302,6 +302,10 @@ struct App {
     auswahl: HashSet<u64>,
     /// Seit wann der Bestand ungespeicherte Änderungen hat
     bestand_geaendert: Option<Instant>,
+    /// Zeitstempel von bestand.json nach dem letzten eigenen Laden oder Speichern: Ändert ein anderes
+    /// Programm die Datei, etwa die App Verkauf, liest PC-Check sie neu ein
+    bestand_stand: Option<std::time::SystemTime>,
+    bestand_geprueft: Instant,
     /// Kauf, dessen Entfernen noch bestätigt werden muss
     kauf_entfernen: Option<u64>,
     /// Laufende Abfrage von Marktwerten für Teile im Bestand: Teil-ID, Wert, eBay-Link, Quelle
@@ -384,6 +388,8 @@ impl App {
             bestand_sort: bestand::KaufSort::Neueste,
             auswahl: HashSet::new(),
             bestand_geaendert: None,
+            bestand_stand: std::fs::metadata(data_dir().join("bestand.json")).and_then(|m| m.modified()).ok(),
+            bestand_geprueft: Instant::now(),
             kauf_entfernen: None,
             wert_rx: None,
             preise: Vec::new(),
@@ -1022,7 +1028,27 @@ impl App {
                 if let Err(e) = self.bestand.speichern(&self.dir) {
                     self.status = format!("Bestand nicht gespeichert · {e}");
                 }
+                self.bestand_stand = self.bestand_zeit();
             }
+        }
+    }
+
+    fn bestand_zeit(&self) -> Option<std::time::SystemTime> {
+        std::fs::metadata(self.dir.join("bestand.json")).and_then(|m| m.modified()).ok()
+    }
+
+    /// Alle 2 Sekunden: Hat ein anderes Programm den Bestand geändert, etwa die App Verkauf beim Inserieren,
+    /// neu einlesen. Eigene ungespeicherte Änderungen gehen vor.
+    fn bestand_von_aussen(&mut self) {
+        if self.bestand_geprueft.elapsed() < Duration::from_secs(2) || self.bestand_geaendert.is_some() {
+            return;
+        }
+        self.bestand_geprueft = Instant::now();
+        let stand = self.bestand_zeit();
+        if stand.is_some() && stand != self.bestand_stand {
+            self.bestand = Bestand::laden(&self.dir);
+            self.bestand_stand = stand;
+            self.status = "Bestand von außen geändert, neu eingelesen".into();
         }
     }
 
@@ -2593,6 +2619,8 @@ impl eframe::App for App {
         self.ausschluss_aktualisieren();
         self.bestand_erinnern();
         self.bestand_schreiben(false);
+        self.bestand_von_aussen();
+        ui.ctx().request_repaint_after(Duration::from_secs(2));
         if self.bestand_geaendert.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(1100));
         }
