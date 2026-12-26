@@ -83,6 +83,8 @@ pub struct Settings {
     pub telegram_chat: String,
     /// Deals als Windows-Benachrichtigung melden, Klick öffnet die Anzeige
     pub windows_notify: bool,
+    /// Auch einfache Deals melden (eine der beiden Schwellen), sonst nur Super Deals (beide)
+    pub einfache_deals_melden: bool,
     /// Wörter, durch Komma getrennt: Anzeigen mit einem davon in Titel oder Beschreibung gelten als ausgeblendet
     pub exclude_words: String,
     /// Ruhezeit von `ruhe_von` bis `ruhe_bis` Uhr: keine Windows-Meldungen und Telegram-Nachrichten
@@ -129,6 +131,7 @@ impl Default for Settings {
             telegram_token: String::new(),
             telegram_chat: String::new(),
             windows_notify: true,
+            einfache_deals_melden: false,
             exclude_words: String::new(),
             ruhe_an: false,
             ruhe_von: 22,

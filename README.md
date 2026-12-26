@@ -107,8 +107,8 @@ Mindestgewinn aus den Deal-Einstellungen bleibt. „Nachricht kopieren“ legt e
 Zwischenablage: bei VB 90 % vom Preis, sonst der Preis, nie mehr als das Höchstgebot.
 
 **Einzelverkauf**: Die Sortierung „Ausschlachten“ ordnet die Liste nach dem Gewinn beim Einzelverkauf inklusive Netzteil, Gehäuse
-und HDDs. In der Detailansicht steht, was der Einzelverkauf nach Preis, Fahrt und Kosten je Teil bringt, mit und ohne
-Schätzungen, dazu der Marktwert von Netzteil, Gehäuse und HDDs, die beim Deal nicht eingerechnet werden, beim Verkauf aber Geld
+und CPU-Kühler. In der Detailansicht steht, was der Einzelverkauf nach Preis, Fahrt und Kosten je Teil bringt, mit und ohne
+Schätzungen, dazu der Marktwert von Netzteil, Gehäuse und CPU-Kühler, die nicht zum Worst Case zählen, beim Verkauf aber Geld
 bringen.
 
 **Neu**: Anzeigen, die seit dem letzten Start der App gefunden wurden, tragen ein „Neu“ in der Akzentfarbe, der Filter „Neu seit
@@ -122,7 +122,7 @@ Downloads, mit Semikolon für Excel.
 
 | Reiter | Inhalt |
 |---|---|
-| Anzeigen | Liste mit Preis, Worst Case, möglichem Wert, Differenz und Status. Filter: Deals, mögliche Deals, Komplett-PCs, Offline |
+| Anzeigen | Liste mit Preis, Worst Case, möglichem Wert, Differenz und Status. Filter: Super Deals, Deals, mögliche Deals, Komplett-PCs, Offline |
 | Text prüfen | Beliebigen Anzeigentext einfügen und bewerten, zum Testen der Erkennung. Links gehören ins Feld oben |
 | Einstellungen | Ort, Umkreis, Intervall, Preisquellen, Preisbasis, Deal-Schwellen, Telegram |
 | Protokoll | Was die App gerade tut |
@@ -146,9 +146,10 @@ Marktwert ist der Median nach Entfernen von Ausreißern, also ein robuster Durch
 ## Spalten anordnen
 
 In der Anzeigenliste und in Teilepreise lassen sich die Spalten per Ziehen am Spaltenkopf umordnen, etwa „Preis“ ganz nach vorn.
-Eine Linie zeigt beim Ziehen, wo die Spalte landet. Ein Klick auf einen Spaltenkopf sortiert danach; in der Anzeigenliste hebt
-eine Auswahl unter „Sortierung“ das wieder auf. Reihenfolge und Sortierung stehen in `ansicht.json` im Datenordner und gelten
-auch nach einem Neustart.
+Eine Linie zeigt beim Ziehen, wo die Spalte landet; Rechtsklick auf einen Spaltenkopf setzt die Reihenfolge zurück. Ein Klick auf
+einen Spaltenkopf sortiert danach; in der Anzeigenliste hebt eine Auswahl unter „Sortierung“ das wieder auf. **Zurücksetzen**
+neben der Sortierung stellt wieder „Neueste“ ein. Reihenfolge und Sortierung, auch die Auswahl unter „Sortierung“, stehen in
+`ansicht.json` im Datenordner und gelten auch nach einem Neustart.
 
 ## So kommen die Preise zustande
 
@@ -202,12 +203,15 @@ Jede Anzeige bekommt **zwei Werte**:
 | Wert | Was zählt | Verglichen mit |
 |---|---|---|
 | **Worst Case** | Nur Teile, die in der Anzeige genau genannt sind und Marktdaten haben | Preis plus Hin- und Rückfahrt |
-| **Möglich**, blau | Worst Case plus Schätzungen für mögliche Teile | Preis |
+| **Möglich**, blau | Worst Case plus Schätzungen plus Netzteil, Gehäuse und CPU-Kühler | Preis |
 
 Die Spalte **Differenz** ist Worst Case minus Preis minus Fahrtkosten.
 
-**Nicht eingerechnet** werden Netzteil, Gehäuse und HDDs. Sie stehen in der Detailansicht unter „Nicht eingerechnet“; für sie fragt
-die App auch keine Preise ab. Das lässt sich in den Einstellungen abschalten.
+**Netzteil, Gehäuse und CPU-Kühler** bewertet die App mit ihrem Verkaufspreis, sie zählen aber nur zum möglichen Wert, nicht
+zum Worst Case. In der Detailansicht stehen sie blau unter „Nur im möglichen Wert“. Fehlen Netzteil oder Gehäuse in einem
+Komplett-PC, schätzt die App sie mit. Wird so ein Teil allein verkauft, etwa nur ein Netzteil, zählt es wie jedes Einzelteil.
+
+**HDDs** werden standardmäßig gar nicht bewertet (Einstellungen → Preise → „HDDs ignorieren“).
 
 **Schätzungen** stehen blau unter „Geschätzt“ und zählen nur zum möglichen Wert:
 
@@ -226,11 +230,19 @@ mit Pausen ab, höchstens 120 Preise pro Runde. Fehlende Preise schon gelesener 
 Anzeigen liest die App nur, solange Abfragen übrig sind, damit sie nicht ohne Preise erscheinen. Wird eine Anzeige mit fehlenden
 Preisen geöffnet, fragt die App diese sofort ab. **„Preise neu abfragen“** in der Detailansicht holt alle Preise einer Anzeige frisch.
 
-**Deal**, Standard: Worst Case mindestens 100 € **und** 25 % über Preis plus Fahrt. Reicht es nur mit den Schätzungen, zeigt die
-Liste „◇ Möglicher Deal“. Gesuche, Tauschangebote, Defekte, Komplettgeräte wie Apple, All-in-One, Laptop oder Mini-PC mit Mobil-CPU
+Zwei Schwellen, Standard für Komplett-PCs: Worst Case mindestens **100 €** und mindestens **25 %** über Preis plus Fahrt.
+
+- **★★ Super Deal**: beide Schwellen erreicht
+- **★ Deal**: mindestens eine der beiden
+- **◇ Möglicher Deal**: eine Schwelle nur mit dem möglichen Wert
+
+Gemeldet werden standardmäßig nur Super Deals (Einstellungen → Meldungen → „Einfache Deals“ für alle). Gesuche, Tauschangebote, Defekte, Komplettgeräte wie Apple, All-in-One, Laptop oder Mini-PC mit Mobil-CPU
 und Sammelanzeigen zählen nie als Deal.
 
-Die Spalte **Status** zeigt nur „★ Deal“, „◇ Möglicher Deal“, „Defekt“ oder die Anzahl der Teile ohne Preisdaten.
+Die Spalte **Status** zeigt nur „★★ Super Deal“, „★ Deal“, „◇ Möglicher Deal“, „Defekt“ oder die Anzahl der Teile ohne Preisdaten.
+
+**Zähler links**: „online“, „Super Deals“, „Deals“, „Mögliche Deals“ und „gemerkt“ lassen sich anklicken und zeigen dann genau
+diese Anzeigen. Der aktive Zähler leuchtet in der Akzentfarbe.
 
 ## Fahrt zum Angebot
 

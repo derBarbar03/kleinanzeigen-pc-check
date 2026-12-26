@@ -16,6 +16,8 @@ fn status(a: &AdRecord) -> &'static str {
     let v = &a.valuation;
     if a.gone_since.is_some() {
         "Offline"
+    } else if v.super_deal {
+        "Super Deal"
     } else if v.is_deal {
         "Deal"
     } else if v.possible_deal {

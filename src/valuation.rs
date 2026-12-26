@@ -12,7 +12,7 @@ use crate::{ebay, kleinanzeigen};
 use serde::{Deserialize, Serialize};
 
 /// Bei Änderungen an der Bewertung erhöhen: gespeicherte Anzeigen werden dann beim Start neu berechnet.
-pub const VALUATION_VERSION: u32 = 4;
+pub const VALUATION_VERSION: u32 = 5;
 
 /// Unter diesem Anteil am Marktwert gilt ein Preis als verdächtig günstig
 pub const VERDAECHTIG_ANTEIL: f64 = 0.35;
@@ -73,8 +73,10 @@ pub enum Origin {
     Listed,
     /// Schätzung für ein mögliches Teil – zählt nur zum möglichen Wert
     Estimated,
-    /// erkannt, aber bewusst nicht eingerechnet (Netzteil, Gehäuse, HDD)
+    /// erkannt, aber bewusst nicht eingerechnet (HDD, wenn eingestellt)
     Excluded,
+    /// genannt und bewertet, zählt aber nur zum möglichen Wert, nicht zum Worst Case: Gehäuse, Netzteil, CPU-Kühler
+    NurMoeglich,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -109,7 +111,8 @@ pub struct DealSettings {
     pub min_ratio: f64,
     /// Schätzungen für nicht genannte Pflichtteile (Mainboard) berechnen
     pub estimate_missing: bool,
-    /// Netzteil, Gehäuse und HDDs nicht einrechnen
+    /// HDDs nicht einrechnen. Netzteil, Gehäuse und CPU-Kühler zählen ohnehin nur zum möglichen Wert.
+    /// Der Name stammt aus älteren Versionen, als die Einstellung auch Netzteil und Gehäuse betraf.
     pub exclude_psu_case_hdd: bool,
     /// Für Einzelteile und Bundles: eigene, niedrigere Schwellen, ein RAM-Kit spart keine 100 €
     pub teile_min_savings_eur: f64,
@@ -143,8 +146,10 @@ pub struct Valuation {
     pub diff_possible: Option<f64>,
     /// Worst Case / (Preis plus Fahrt)
     pub ratio: Option<f64>,
-    /// Deal schon im Worst Case
+    /// Deal schon im Worst Case: mindestens eine der beiden Schwellen (Ersparnis, Faktor) erreicht
     pub is_deal: bool,
+    /// Super Deal: beide Schwellen erreicht
+    pub super_deal: bool,
     /// Deal nur mit den Schätzungen
     pub possible_deal: bool,
     /// Teile ohne Marktdaten
@@ -203,11 +208,14 @@ fn describe(entry: &market::Entry) -> String {
 }
 
 /// Einordnung eines erkannten Teils und kurzer Hinweis.
-fn classify(p: &Part, deal: &DealSettings) -> (Origin, Option<String>) {
-    let excluded = deal.exclude_psu_case_hdd
-        && (matches!(p.category, Category::Psu | Category::Case) || p.category == Category::Storage && p.attrs.storage_kind == Some(StorageKind::Hdd));
-    if excluded {
+fn classify(p: &Part, deal: &DealSettings, einzelteil: bool) -> (Origin, Option<String>) {
+    let hdd = p.category == Category::Storage && p.attrs.storage_kind == Some(StorageKind::Hdd);
+    if deal.exclude_psu_case_hdd && hdd {
         (Origin::Excluded, None)
+    } else if !einzelteil && matches!(p.category, Category::Psu | Category::Case | Category::Cooler) {
+        // Gehäuse, Netzteil, CPU-Kühler: Verkaufswert zählt zum möglichen Wert, nicht zum Worst Case.
+        // Wird so ein Teil allein angeboten, zählt es wie jedes Einzelteil.
+        (Origin::NurMoeglich, Some("Nur im möglichen Wert".into()))
     } else if p.attrs.partial {
         (Origin::Estimated, Some("Modell unklar".into()))
     } else if p.category == Category::Storage && p.attrs.guessed {
@@ -298,8 +306,9 @@ pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, travel_cos
             v.stale += 1;
         }
     };
+    let einzelteil = art(e) == Art::Einzelteil;
     for p in &e.parts {
-        let (origin, note) = classify(p, deal);
+        let (origin, note) = classify(p, deal, einzelteil);
         if origin == Origin::Excluded {
             v.parts.push(PartValue {
                 category: p.category,
@@ -329,7 +338,8 @@ pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, travel_cos
         v.parts.push(pv);
     }
     if deal.estimate_missing {
-        for (category, label, q) in market::estimate_queries(e, !deal.exclude_psu_case_hdd) {
+        // Fehlende Netzteile und Gehäuse eines Komplett-PCs mit schätzen: Sie lassen sich beim Ausschlachten verkaufen
+        for (category, label, q) in market::estimate_queries(e, true) {
             let item = Item { category, label, origin: Origin::Estimated, note: None, evidence: String::new(), query: Some(q) };
             let (pv, pending) = priced(market, item, allow_fetch);
             if pending {
@@ -343,7 +353,7 @@ pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, travel_cos
     }
     let sum = |o: Origin| -> f64 { v.parts.iter().filter(|p| p.origin == o).filter_map(|p| p.value).sum::<f64>().round() + 0.0 };
     v.worst = sum(Origin::Listed);
-    v.possible = v.worst + sum(Origin::Estimated);
+    v.possible = v.worst + sum(Origin::Estimated) + sum(Origin::NurMoeglich);
 
     let f = &e.flags;
     let mut notes: Vec<String> = Vec::new();
@@ -405,7 +415,8 @@ pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, travel_cos
     let (core_listed, core_any) = (core(&[Origin::Listed]), core(&[Origin::Listed, Origin::Estimated]));
     let blocked = f.wanted || f.trade || f.defect || f.integrated || f.multi || f.zubehoer.is_some();
     let (min_savings, min_ratio) = if komplett { (deal.min_savings_eur, deal.min_ratio) } else { (deal.teile_min_savings_eur, deal.teile_min_ratio) };
-    let meets = |total: f64, p: f64| total - p >= min_savings && (p == 0.0 || total / p >= min_ratio);
+    // Die zwei Schwellen: Ersparnis in Euro und Faktor Wert/Preis
+    let schwellen = |total: f64, p: f64| (total - p >= min_savings, total > p && (p == 0.0 || total / p >= min_ratio));
     // Zu gut, um wahr zu sein? Bei 1 € oder 0 € ("zu verschenken", Tausch) nicht, das ist eine andere Geschichte
     if let Some(p) = price.filter(|p| *p >= 5.0) {
         if v.worst > 0.0 && p < v.worst * VERDAECHTIG_ANTEIL {
@@ -415,8 +426,12 @@ pub fn evaluate(e: &Extraction, price: Option<f64>, negotiable: bool, travel_cos
     }
     if let (Some(p), Some(pw), false) = (price, v.price_worst, blocked) {
         // Worst Case: genannte Teile gegen Preis plus Fahrt; Möglich: mit Schätzungen gegen den reinen Preis
-        v.is_deal = core_listed && meets(v.worst, pw);
-        v.possible_deal = !v.is_deal && core_any && meets(v.possible, p);
+        // Deal: eine der beiden Schwellen erreicht, Super Deal: beide
+        let (ersparnis, faktor) = schwellen(v.worst, pw);
+        v.is_deal = core_listed && (ersparnis || faktor);
+        v.super_deal = v.is_deal && ersparnis && faktor;
+        let (ersparnis, faktor) = schwellen(v.possible, p);
+        v.possible_deal = !v.is_deal && core_any && (ersparnis || faktor);
     }
     v
 }
@@ -438,6 +453,44 @@ mod tests {
             m.insert_cached(k, entry(*v));
         }
         m
+    }
+
+    #[test]
+    fn deal_und_super_deal() {
+        let m = market(&[("nvidia:rtx-3070", 300.0)]);
+        let e = extract("RTX 3070", "");
+        let d = DealSettings { teile_min_savings_eur: 40.0, teile_min_ratio: 1.3, ..DealSettings::default() };
+        // 300 gegen 200: 100 € und Faktor 1,5, beide Schwellen
+        let v = evaluate(&e, Some(200.0), false, None, &m, &d, false);
+        assert!(v.is_deal && v.super_deal);
+        // 300 gegen 250: 50 € reichen, Faktor 1,2 nicht: Deal, kein Super Deal
+        let v = evaluate(&e, Some(250.0), false, None, &m, &d, false);
+        assert!(v.is_deal && !v.super_deal);
+        // Faktor allein: 300 gegen 225 wäre beides; mit höherer Euro-Schwelle nur der Faktor
+        let d2 = DealSettings { teile_min_savings_eur: 100.0, ..d.clone() };
+        let v = evaluate(&e, Some(225.0), false, None, &m, &d2, false);
+        assert!(v.is_deal && !v.super_deal);
+        // Keine Schwelle
+        let v = evaluate(&e, Some(290.0), false, None, &m, &d, false);
+        assert!(!v.is_deal && !v.super_deal);
+    }
+
+    #[test]
+    fn kuehler_netzteil_gehaeuse_nur_moeglich() {
+        let m = market(&[("amd:ryzen-5-5600x", 100.0), ("nvidia:rtx-3070", 300.0), ("psu:650", 50.0), ("case:generic", 30.0)]);
+        let e = extract("Gaming PC", "CPU: Ryzen 5 5600X\nGPU: RTX 3070\nRAM: 16GB DDR4\nSSD: 1TB NVMe\nKühler: be quiet Dark Rock 4");
+        let v = evaluate(&e, Some(300.0), false, None, &m, &DealSettings::default(), false);
+        // Kühler genannt, aber nicht im Worst Case; Netzteil und Gehäuse fehlen und werden geschätzt
+        assert!(v.parts.iter().any(|p| p.category == Category::Cooler && p.origin == Origin::NurMoeglich), "{:?}", v.parts);
+        assert_eq!(v.worst, 400.0);
+        let geschaetzt: Vec<Category> = v.parts.iter().filter(|p| p.origin == Origin::Estimated).map(|p| p.category).collect();
+        assert!(geschaetzt.contains(&Category::Psu) && geschaetzt.contains(&Category::Case), "{geschaetzt:?}");
+        assert!(v.possible >= 400.0 + 30.0);
+        // Ein Netzteil allein angeboten zählt wie jedes Einzelteil
+        let e = extract("be quiet Pure Power 11 650W Netzteil", "");
+        let v = evaluate(&e, Some(20.0), false, None, &m, &DealSettings::default(), false);
+        assert!(v.parts.iter().all(|p| p.origin == Origin::Listed), "{:?}", v.parts);
+        assert_eq!(v.worst, 50.0);
     }
 
     #[test]
@@ -491,9 +544,11 @@ mod tests {
         assert_eq!(art(&ram), Art::Einzelteil);
         let v = evaluate(&ram, Some(60.0), false, None, &m, &DealSettings::default(), false);
         assert!(v.is_deal, "{v:?}");
-        // Mit den PC-Schwellen (100 € Ersparnis) wäre es keiner
+        assert!(v.super_deal);
+        // Mit den PC-Schwellen (100 € Ersparnis) reicht nur noch der Faktor: Deal, aber kein Super Deal
         let streng = DealSettings { teile_min_savings_eur: 100.0, ..DealSettings::default() };
-        assert!(!evaluate(&ram, Some(60.0), false, None, &m, &streng, false).is_deal);
+        let v = evaluate(&ram, Some(60.0), false, None, &m, &streng, false);
+        assert!(v.is_deal && !v.super_deal);
         // Aufrüstkit: Bundle, keine geschätzten Teile
         let kit = extract("Aufrüstkit Ryzen 5 5600X B550 16GB", "");
         assert_eq!(art(&kit), Art::Bundle);
@@ -518,18 +573,22 @@ mod tests {
         ]);
         let e = extract("Gaming PC", "CPU: Ryzen 5 5600X\nGPU: RTX 3070\nRAM: 16GB DDR4\nSSD: 1TB NVMe\nHDD: 2TB\nNetzteil: 650W be quiet\nGehäuse: Fractal Meshify C");
         let v = evaluate(&e, Some(400.0), false, None, &m, &DealSettings::default(), false);
-        // Netzteil, Gehäuse, HDD nicht eingerechnet; Mainboard nur geschätzt
+        // HDD nicht eingerechnet; Netzteil und Gehäuse nur im möglichen Wert; Mainboard nur geschätzt
         assert_eq!(v.worst, 540.0);
-        assert_eq!(v.possible, 610.0);
+        assert_eq!(v.possible, 540.0 + 70.0 + 50.0);
         let excluded: Vec<Category> = v.parts.iter().filter(|p| p.origin == Origin::Excluded).map(|p| p.category).collect();
-        assert_eq!(excluded, vec![Category::Storage, Category::Psu, Category::Case]);
+        assert_eq!(excluded, vec![Category::Storage]);
+        let nur: Vec<Category> = v.parts.iter().filter(|p| p.origin == Origin::NurMoeglich).map(|p| p.category).collect();
+        assert_eq!(nur, vec![Category::Psu, Category::Case]);
         let est = v.parts.iter().find(|p| p.origin == Origin::Estimated).unwrap();
         assert_eq!(est.category, Category::Mainboard);
-        assert!(v.is_deal);
+        // 140 € Ersparnis und Faktor 1,35: beide Schwellen, also Super Deal
+        assert!(v.is_deal && v.super_deal);
         // Fahrtkosten zählen zum Worst Case
         let v2 = evaluate(&e, Some(400.0), false, Some(60.0), &m, &DealSettings::default(), false);
         assert_eq!((v2.price_worst, v2.diff), (Some(460.0), Some(80.0)));
-        assert!(!v2.is_deal && v2.possible_deal);
+        // 80 € Ersparnis und Faktor 1,17: keine Schwelle, aber mit Mainboard und Netzteil möglich
+        assert!(!v2.is_deal && !v2.super_deal && v2.possible_deal);
         assert!(v.warnings.iter().all(|w| !w.contains('(')));
         // Links zu den Suchen, auch ohne Treffer
         let gpu = v.parts.iter().find(|p| p.category == Category::Gpu).unwrap();

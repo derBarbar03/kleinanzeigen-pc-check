@@ -14,6 +14,8 @@ pub struct Ansicht {
     pub anzeigen_sort: Option<(usize, bool)>,
     pub preise_spalten: Vec<usize>,
     pub preise_sort: Option<(usize, bool)>,
+    /// Auswahl unter "Sortierung" in der Anzeigenliste, als Nummer (0 = Neueste)
+    pub anzeigen_auswahl: usize,
 }
 
 impl Ansicht {
@@ -127,7 +129,13 @@ mod tests {
     fn speichern_und_laden() {
         let dir = std::env::temp_dir().join(format!("pc-check-ansicht-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let a = Ansicht { anzeigen_spalten: vec![1, 0, 2, 3, 4, 5], anzeigen_sort: Some((1, false)), preise_spalten: vec![2, 0, 1], preise_sort: Some((2, true)) };
+        let a = Ansicht {
+            anzeigen_spalten: vec![1, 0, 2, 3, 4, 5],
+            anzeigen_sort: Some((1, false)),
+            preise_spalten: vec![2, 0, 1],
+            preise_sort: Some((2, true)),
+            anzeigen_auswahl: 4,
+        };
         a.speichern(&dir);
         assert_eq!(Ansicht::laden(&dir), a);
         let _ = std::fs::remove_dir_all(&dir);

@@ -7,8 +7,8 @@ pub fn kopfzeile(rec: &AdRecord) -> String {
     let preis = rec.price.map(|p| format!("{p:.0} €")).unwrap_or_else(|| rec.price_text.clone());
     let vb = if rec.negotiable { " VB" } else { "" };
     let kopf = match rec.valuation.diff {
-        Some(d) => format!("Deal · {preis}{vb} · Differenz {d:+.0} €"),
-        None => format!("Deal · {preis}{vb}"),
+        Some(d) => format!("{} · {preis}{vb} · Differenz {d:+.0} €", if rec.valuation.super_deal { "Super Deal" } else { "Deal" }),
+        None => format!("{} · {preis}{vb}", if rec.valuation.super_deal { "Super Deal" } else { "Deal" }),
     };
     // Verdächtig günstig: gleich in der Meldung sagen
     if rec.valuation.verdaechtig { format!("{kopf} · Vorsicht, sehr günstig") } else { kopf }
@@ -75,5 +75,7 @@ mod tests {
         r.negotiable = false;
         r.price_text = "Zu verschenken".into();
         assert!(kopfzeile(&r).starts_with("Deal · Zu verschenken"));
+        r.valuation.super_deal = true;
+        assert!(kopfzeile(&r).starts_with("Super Deal · "));
     }
 }

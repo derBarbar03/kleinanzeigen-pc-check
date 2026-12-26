@@ -48,6 +48,7 @@ struct Marktwert {
 #[derive(PartialEq, Clone, Copy)]
 enum Filter {
     All,
+    SuperDeals,
     Deals,
     PossibleDeals,
     Priced,
@@ -62,8 +63,9 @@ enum Filter {
 }
 
 impl Filter {
-    const ALL: [Filter; 12] = [
+    const ALL: [Filter; 13] = [
         Filter::All,
+        Filter::SuperDeals,
         Filter::Deals,
         Filter::PossibleDeals,
         Filter::Priced,
@@ -79,6 +81,7 @@ impl Filter {
     fn name(self) -> &'static str {
         match self {
             Filter::All => "Alle",
+            Filter::SuperDeals => "Super Deals",
             Filter::Deals => "Deals",
             Filter::PossibleDeals => "Mögliche Deals",
             Filter::Priced => "Mit Teilewert",
@@ -124,6 +127,8 @@ enum KopfAktion {
     Sortieren(usize),
     /// Spalte von Position zu Position verschieben
     Verschieben(usize, usize),
+    /// Spalten wieder in der ursprünglichen Reihenfolge
+    SpaltenZuruecksetzen,
 }
 
 /// Spaltenkopf einer Tabelle: Klick sortiert, Ziehen verschiebt die Spalte. `vorher` sind die Kopfbereiche des
@@ -177,8 +182,14 @@ fn kopf_zelle(
     } else if resp.clicked() {
         *aktion = Some(KopfAktion::Sortieren(spalte));
     }
-    let hilfe = if tip.is_empty() { "Klicken sortiert, ziehen verschiebt die Spalte".to_string() } else { format!("{tip}\nKlicken sortiert, ziehen verschiebt die Spalte") };
-    resp.on_hover_text(hilfe);
+    resp.context_menu(|ui| {
+        if ui.button("Spaltenreihenfolge zurücksetzen").clicked() {
+            *aktion = Some(KopfAktion::SpaltenZuruecksetzen);
+            ui.close();
+        }
+    });
+    let hilfe = "Klicken sortiert, ziehen verschiebt die Spalte, Rechtsklick setzt die Reihenfolge zurück";
+    resp.on_hover_text(if tip.is_empty() { hilfe.to_string() } else { format!("{tip}\n{hilfe}") });
 }
 
 /// Spalten der Anzeigenliste: Name und Hinweis
@@ -197,6 +208,8 @@ fn anzeigen_sortieren(v: &mut [&AdRecord], spalte: usize, absteigend: bool) {
     let rang = |a: &AdRecord| {
         if a.gone_since.is_some() {
             -1.0
+        } else if a.valuation.super_deal {
+            3.0
         } else if a.valuation.is_deal {
             2.0
         } else if a.valuation.possible_deal {
@@ -342,7 +355,7 @@ impl App {
             tab: Tab::Ads,
             filter: Filter::All,
             teil_art: None,
-            sort: Sort::Newest,
+            sort: Sort::ALL.get(ansicht.anzeigen_auswahl).copied().unwrap_or(Sort::Newest),
             search: String::new(),
             status: "Bereit".into(),
             running: false,
@@ -514,8 +527,9 @@ impl App {
                 Filter::Suche => pc_check::suchauftrag::treffer(&self.settings.suchauftraege, a).is_some(),
                 Filter::Teile => matches!(art(&a.extraction), Art::Einzelteil | Art::Bundle),
                 Filter::PriceDrop => preis_vorher(a).is_some(),
+                Filter::SuperDeals => a.valuation.super_deal,
                 Filter::Deals => a.valuation.is_deal,
-                Filter::PossibleDeals => a.valuation.is_deal || a.valuation.possible_deal,
+                Filter::PossibleDeals => a.valuation.possible_deal,
                 Filter::Priced => a.price.is_some() && a.valuation.possible > 0.0,
                 Filter::Complete => a.extraction.flags.complete_pc,
             })
@@ -602,8 +616,10 @@ impl App {
         }
         ui.add_space(18.0);
         let online: Vec<&AdRecord> = self.ads.iter().filter(|a| a.gone_since.is_none() && !self.versteckt(a)).collect();
+        let super_deals = online.iter().filter(|a| a.valuation.super_deal).count();
         let deals = online.iter().filter(|a| a.valuation.is_deal).count();
         let possible = online.iter().filter(|a| a.valuation.possible_deal).count();
+        let gemerkt = self.ads.iter().filter(|a| a.starred && !a.hidden).count();
         let count = |ui: &mut egui::Ui, n: usize, text: &str, color: Color32| {
             ui.horizontal(|ui| {
                 ui.add_space(6.0);
@@ -611,12 +627,46 @@ impl App {
                 ui.label(RichText::new(text).color(theme::TEXT_MUTED));
             });
         };
-        count(ui, online.len(), "online", theme::TEXT);
-        count(ui, deals, "Deals", GREEN);
-        count(ui, possible, "Mögliche Deals", BLUE);
-        let gemerkt = self.ads.iter().filter(|a| a.starred && !a.hidden).count();
-        if gemerkt > 0 {
-            count(ui, gemerkt, "gemerkt", theme::PRESENT);
+        // Klick auf einen Zähler zeigt genau diese Anzeigen; der aktive leuchtet in der Akzentfarbe
+        let mut gewaehlt: Option<Filter> = None;
+        ui.scope(|ui| {
+            ui.style_mut().interaction.selectable_labels = false;
+            let aktiv_filter = (self.tab == Tab::Ads).then_some(self.filter);
+            let accent = self.accent;
+            let mut zaehler = |ui: &mut egui::Ui, n: usize, text: &str, color: Color32, f: Filter, tip: &str| {
+                let aktiv = aktiv_filter == Some(f);
+                // Platz für den Hover-Verlauf unter dem Text reservieren
+                let unter = ui.painter().add(egui::Shape::Noop);
+                let r = ui
+                    .horizontal(|ui| {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(n.to_string()).strong().color(color));
+                        ui.label(RichText::new(text).color(if aktiv { accent } else { theme::TEXT_MUTED }));
+                    })
+                    .response;
+                let r = ui.interact(r.rect, egui::Id::unique(("zaehler", text)), egui::Sense::click());
+                if r.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    ui.painter().set(unter, theme::fade_mesh(r.rect, theme::SURFACE));
+                }
+                if r.on_hover_text(tip).clicked() {
+                    gewaehlt = Some(f);
+                }
+            };
+            zaehler(ui, online.len(), "online", theme::TEXT, Filter::All, "Alle Anzeigen, die online sind");
+            zaehler(ui, super_deals, "Super Deals", GREEN, Filter::SuperDeals, "Beide Schwellen erreicht: Mindestersparnis und Mindestfaktor");
+            zaehler(ui, deals, "Deals", GREEN, Filter::Deals, "Mindestens eine der beiden Schwellen erreicht, Super Deals eingeschlossen");
+            zaehler(ui, possible, "Mögliche Deals", BLUE, Filter::PossibleDeals, "Deal nur mit geschätzten Teilen, Netzteil, Gehäuse und Kühler");
+            if gemerkt > 0 {
+                zaehler(ui, gemerkt, "gemerkt", theme::PRESENT, Filter::Starred, "Gemerkte Anzeigen, auch offline");
+            }
+        });
+        if let Some(f) = gewaehlt {
+            self.tab = Tab::Ads;
+            self.filter = f;
+            // Damit die Liste genau die gezählten Anzeigen zeigt
+            self.search.clear();
+            self.teil_art = None;
         }
         // Bestand auf einen Blick: was liegt, was ist inseriert, was wartet zu lange
         let (lager, inseriert, lange, uebergabe) = self.bestand.lage(chrono::Utc::now().timestamp());
@@ -675,15 +725,23 @@ impl App {
                 None => self.sort.name().to_string(),
             };
             egui::ComboBox::from_id_salt("sort").selected_text(sort_text).show_ui(ui, |ui| {
-                for s in Sort::ALL {
+                for (i, s) in Sort::ALL.into_iter().enumerate() {
                     if ui.selectable_label(self.ansicht.anzeigen_sort.is_none() && self.sort == s, s.name()).clicked() {
                         self.sort = s;
-                        if self.ansicht.anzeigen_sort.take().is_some() {
-                            self.ansicht.speichern(&self.dir);
-                        }
+                        self.ansicht.anzeigen_sort = None;
+                        self.ansicht.anzeigen_auswahl = i;
+                        self.ansicht.speichern(&self.dir);
                     }
                 }
             });
+            // Sortierung bleibt über Neustarts; zurück auf "Neueste"
+            let geaendert = self.sort != Sort::Newest || self.ansicht.anzeigen_sort.is_some();
+            if ui.add_enabled(geaendert, egui::Button::new("Zurücksetzen")).on_hover_text("Sortierung zurücksetzen: Neueste zuerst").clicked() {
+                self.sort = Sort::Newest;
+                self.ansicht.anzeigen_sort = None;
+                self.ansicht.anzeigen_auswahl = 0;
+                self.ansicht.speichern(&self.dir);
+            }
             let suche = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Suchen · Strg+F").desired_width(220.0));
             // Strg+F springt in die Suche, Esc leert sie
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
@@ -902,6 +960,10 @@ impl App {
                 let mut o = order.clone();
                 pc_check::ansicht::verschieben(&mut o, von, nach);
                 self.ansicht.anzeigen_spalten = o;
+                self.ansicht.speichern(&self.dir);
+            }
+            Some(KopfAktion::SpaltenZuruecksetzen) => {
+                self.ansicht.anzeigen_spalten.clear();
                 self.ansicht.speichern(&self.dir);
             }
             None => {}
@@ -1508,6 +1570,14 @@ impl App {
             {
                 abfragen = Some((self.preise_suche.clone(), false));
             }
+            if ui
+                .add_enabled(self.ansicht.preise_sort.is_some_and(|s| s != (0, false)), egui::Button::new("Sortierung zurücksetzen"))
+                .on_hover_text("Wieder nach Name sortieren")
+                .clicked()
+            {
+                self.ansicht.preise_sort = None;
+                self.ansicht.speichern(&self.dir);
+            }
             if laeuft {
                 ui.spinner();
                 ui.label(RichText::new("Wird abgefragt …").small().color(theme::TEXT_MUTED));
@@ -1681,6 +1751,10 @@ impl App {
                     let mut o = order.clone();
                     verschieben(&mut o, von, nach);
                     self.ansicht.preise_spalten = o;
+                    self.ansicht.speichern(&self.dir);
+                }
+                Some(KopfAktion::SpaltenZuruecksetzen) => {
+                    self.ansicht.preise_spalten.clear();
                     self.ansicht.speichern(&self.dir);
                 }
                 None => {}
@@ -2136,8 +2210,10 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
         ui.label("Mainboard schätzen");
         ui.checkbox(&mut s.deal.estimate_missing, "").on_hover_text("Fehlendes Mainboard bei Komplett-PCs, nur im möglichen Wert");
         ui.end_row();
-        ui.label("Netzteil, Gehäuse, HDD ignorieren");
-        ui.checkbox(&mut s.deal.exclude_psu_case_hdd, "");
+        ui.label("HDDs ignorieren");
+        ui.checkbox(&mut s.deal.exclude_psu_case_hdd, "").on_hover_text(
+            "Festplatten gar nicht bewerten. Netzteil, Gehäuse und CPU-Kühler zählen immer nur zum möglichen Wert, nicht zum Worst Case",
+        );
         ui.end_row();
 
         head(ui, "Fahrt");
@@ -2173,6 +2249,9 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
         ui.end_row();
 
         head(ui, "Deal");
+        ui.label("");
+        ui.label(RichText::new("Deal: eine der beiden Schwellen erreicht · Super Deal: beide").small().color(theme::TEXT_MUTED));
+        ui.end_row();
         ui.label("Mindestersparnis");
         ui.add(egui::DragValue::new(&mut s.deal.min_savings_eur).range(0.0..=5000.0).suffix(" €")).on_hover_text("Für Komplett-PCs");
         ui.end_row();
@@ -2257,6 +2336,10 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
         ui.label("Windows");
         ui.checkbox(&mut s.windows_notify, "Deals als Benachrichtigung · Klick öffnet die Anzeige");
         ui.end_row();
+        ui.label("Einfache Deals");
+        ui.checkbox(&mut s.einfache_deals_melden, "Auch melden, nicht nur Super Deals")
+            .on_hover_text("Super Deals erreichen beide Schwellen und werden immer gemeldet. Einfache Deals erreichen nur eine, das sind deutlich mehr");
+        ui.end_row();
         ui.label("Ruhezeit");
         ui.horizontal(|ui| {
             ui.checkbox(&mut s.ruhe_an, "von");
@@ -2286,8 +2369,10 @@ fn settings_grid(s: &mut Settings, home: &mut [String; 2], accent: Color32, ui: 
 /// Status in der Liste: nur Deal, möglicher Deal, Defekt oder fehlende Daten.
 fn status_label(ui: &mut egui::Ui, a: &AdRecord) {
     let v = &a.valuation;
-    if v.is_deal {
-        ui.label(RichText::new("★ Deal").color(GREEN).strong());
+    if v.super_deal {
+        ui.label(RichText::new("★★ Super Deal").color(GREEN).strong()).on_hover_text("Beide Schwellen erreicht: Mindestersparnis und Mindestfaktor");
+    } else if v.is_deal {
+        ui.label(RichText::new("★ Deal").color(GREEN)).on_hover_text("Eine der beiden Schwellen erreicht: Mindestersparnis oder Mindestfaktor");
     } else if v.possible_deal {
         ui.label(RichText::new("◇ Möglicher Deal").color(BLUE).strong());
     } else if a.extraction.flags.defect {
@@ -2378,8 +2463,10 @@ fn valuation_view(ui: &mut egui::Ui, v: &Valuation, price: Option<String>) {
             ui.end_row();
         }
     });
-    if v.is_deal {
-        ui.label(RichText::new("★ Deal").color(GREEN).strong());
+    if v.super_deal {
+        ui.label(RichText::new("★★ Super Deal · Mindestersparnis und Mindestfaktor erreicht").color(GREEN).strong());
+    } else if v.is_deal {
+        ui.label(RichText::new("★ Deal · eine der beiden Schwellen erreicht").color(GREEN).strong());
     } else if v.possible_deal {
         ui.label(RichText::new("◇ Möglicher Deal").color(BLUE).strong());
     }
@@ -2387,7 +2474,12 @@ fn valuation_view(ui: &mut egui::Ui, v: &Valuation, price: Option<String>) {
         ui.label(RichText::new(w).color(AMBER));
     }
     let text_w = (ui.available_width() - 110.0).max(160.0);
-    for (origin, title, color) in [(Origin::Listed, "Eingerechnet", None), (Origin::Estimated, "Geschätzt", Some(BLUE)), (Origin::Excluded, "Nicht eingerechnet", None)] {
+    for (origin, title, color) in [
+        (Origin::Listed, "Eingerechnet", None),
+        (Origin::Estimated, "Geschätzt", Some(BLUE)),
+        (Origin::NurMoeglich, "Nur im möglichen Wert", Some(BLUE)),
+        (Origin::Excluded, "Nicht eingerechnet", None),
+    ] {
         let parts: Vec<&PartValue> = v.parts.iter().filter(|p| p.origin == origin).collect();
         if parts.is_empty() {
             continue;
@@ -2403,6 +2495,8 @@ fn valuation_view(ui: &mut egui::Ui, v: &Valuation, price: Option<String>) {
                 match (origin, p.value) {
                     (Origin::Excluded, _) => ui.label(RichText::new("–").weak()),
                     (Origin::Estimated, Some(x)) => ui.label(RichText::new(format!("ca. {}", eur(x))).color(BLUE).size(15.0)),
+                    (Origin::NurMoeglich, Some(x)) => ui.label(RichText::new(format!("+{}", eur(x))).color(BLUE).size(15.0))
+                        .on_hover_text("Gehäuse, Netzteil und CPU-Kühler: Verkaufswert, zählt zum möglichen Wert, nicht zum Worst Case"),
                     (_, Some(x)) => ui.label(RichText::new(eur(x)).strong().size(15.0)),
                     (_, None) => ui.label(RichText::new("Keine Daten").weak()),
                 };
@@ -2417,6 +2511,7 @@ fn part_view(ui: &mut egui::Ui, p: &PartValue) {
     let label = match p.origin {
         Origin::Listed => label.strong(),
         Origin::Estimated => label.strong().italics().color(BLUE),
+        Origin::NurMoeglich => label.color(BLUE),
         Origin::Excluded => label.weak(),
     };
     ui.add(egui::Label::new(label).wrap());
@@ -2435,7 +2530,7 @@ fn part_view(ui: &mut egui::Ui, p: &PartValue) {
             head.insert(0, p.source.clone());
         }
         if !head.is_empty() {
-            small(ui, &head.join(" · "), if p.origin == Origin::Estimated { Some(BLUE) } else { None });
+            small(ui, &head.join(" · "), if matches!(p.origin, Origin::Estimated | Origin::NurMoeglich) { Some(BLUE) } else { None });
         }
     }
     for line in p.detail.lines() {

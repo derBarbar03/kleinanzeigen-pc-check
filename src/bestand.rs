@@ -589,7 +589,7 @@ pub struct Einzelverkauf {
     pub gewinn: f64,
     /// Gewinn mit genannten und geschätzten Teilen
     pub gewinn_moeglich: f64,
-    /// Marktwert der erkannten, aber nicht eingerechneten Teile (Netzteil, Gehäuse, HDD): Zubrot beim Verkauf
+    /// Marktwert von Netzteil, Gehäuse und CPU-Kühler nach Kosten je Teil: Zubrot beim Verkauf, nicht im Worst Case
     pub zubrot: f64,
 }
 
@@ -599,11 +599,12 @@ pub fn einzelverkauf(v: &Valuation, kosten_je_teil: f64) -> Option<Einzelverkauf
     let mit_wert = |o: Origin| v.parts.iter().filter(move |p| p.origin == o && p.value.is_some());
     let genannt = mit_wert(Origin::Listed).count();
     let geschaetzt = mit_wert(Origin::Estimated).count();
-    let zubrot = mit_wert(Origin::Excluded).filter_map(|p| p.value).sum::<f64>() - mit_wert(Origin::Excluded).count() as f64 * kosten_je_teil;
+    let nebenbei = mit_wert(Origin::NurMoeglich).count();
+    let zubrot = mit_wert(Origin::NurMoeglich).filter_map(|p| p.value).sum::<f64>() - nebenbei as f64 * kosten_je_teil;
     Some(Einzelverkauf {
         teile: genannt,
         gewinn: v.worst - einstand - genannt as f64 * kosten_je_teil,
-        gewinn_moeglich: v.possible - einstand - (genannt + geschaetzt) as f64 * kosten_je_teil,
+        gewinn_moeglich: v.possible - einstand - (genannt + geschaetzt + nebenbei) as f64 * kosten_je_teil,
         zubrot: zubrot.max(0.0),
     })
 }
@@ -1255,9 +1256,9 @@ mod tests {
             stale: false,
         };
         let v = Valuation {
-            parts: vec![pv(Category::Gpu, 220.0, Origin::Listed), pv(Category::Cpu, 90.0, Origin::Listed), pv(Category::Mainboard, 60.0, Origin::Estimated), pv(Category::Psu, 30.0, Origin::Excluded)],
+            parts: vec![pv(Category::Gpu, 220.0, Origin::Listed), pv(Category::Cpu, 90.0, Origin::Listed), pv(Category::Mainboard, 60.0, Origin::Estimated), pv(Category::Psu, 30.0, Origin::NurMoeglich)],
             worst: 310.0,
-            possible: 370.0,
+            possible: 400.0,
             price: Some(250.0),
             price_worst: Some(262.0),
             ..Default::default()
@@ -1265,7 +1266,8 @@ mod tests {
         let e = einzelverkauf(&v, 4.0).unwrap();
         assert_eq!(e.teile, 2);
         assert_eq!(e.gewinn, 310.0 - 262.0 - 8.0);
-        assert_eq!(e.gewinn_moeglich, 370.0 - 262.0 - 12.0);
+        // Netzteil zählt nur zum möglichen Gewinn, mit Kosten je Teil
+        assert_eq!(e.gewinn_moeglich, 400.0 - 262.0 - 16.0);
         assert_eq!(e.zubrot, 26.0);
         assert!(einzelverkauf(&Valuation::default(), 4.0).is_none());
     }

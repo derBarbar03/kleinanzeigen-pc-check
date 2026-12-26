@@ -590,9 +590,17 @@ impl State {
                         rec.price.map(|p| format!("{p:.0} €")).unwrap_or_else(|| rec.price_text.clone()),
                         v.worst,
                         v.possible,
-                        if v.is_deal { " · ★ Deal" } else if v.possible_deal { " · ◇ Möglicher Deal" } else { "" }
+                        if v.super_deal {
+                            " · ★★ Super Deal"
+                        } else if v.is_deal {
+                            " · ★ Deal"
+                        } else if v.possible_deal {
+                            " · ◇ Möglicher Deal"
+                        } else {
+                            ""
+                        }
                     ));
-                    if rec.valuation.is_deal && self.notify(&rec) {
+                    if self.melden_wert(&rec) && self.notify(&rec) {
                         rec.notified = true;
                     }
                     // Suchauftrag: nur melden, wenn die Anzeige nicht schon als Deal gemeldet wurde
@@ -644,13 +652,13 @@ impl State {
                 break;
             }
             let Some(mut rec) = self.store.ads.iter().find(|a| a.id == id).cloned() else { continue };
-            let (was_deal, before) = (rec.valuation.is_deal, (rec.valuation.pending, rec.valuation.stale));
+            let (was_deal, before) = (self.melden_wert(&rec), (rec.valuation.pending, rec.valuation.stale));
             self.status(format!("Preise: {}", rec.title));
             self.evaluate_record(&mut rec, false, true);
             if (rec.valuation.pending, rec.valuation.stale) == before {
                 continue; // Budget erschöpft, nichts Neues
             }
-            if rec.valuation.is_deal && !was_deal && !rec.notified && self.notify(&rec) {
+            if self.melden_wert(&rec) && !was_deal && !rec.notified && self.notify(&rec) {
                 rec.notified = true;
             }
             self.store.upsert(rec.clone());
@@ -665,7 +673,7 @@ impl State {
         self.status(format!("Preise: {}", rec.title));
         if force {
             let mut keys: Vec<String> = rec.extraction.parts.iter().filter_map(crate::market::query_for).map(|q| q.key).collect();
-            keys.extend(crate::market::estimate_queries(&rec.extraction, !self.settings.deal.exclude_psu_case_hdd).into_iter().map(|(_, _, q)| q.key));
+            keys.extend(crate::market::estimate_queries(&rec.extraction, true).into_iter().map(|(_, _, q)| q.key));
             self.market.invalidate(&keys);
         }
         self.market.set_priority(true);
@@ -767,6 +775,11 @@ impl State {
                 self.log(format!("Telegram: {e}"));
             }
         }
+    }
+
+    /// Ist die Anzeige eine Meldung wert? Super Deals immer, einfache Deals nur, wenn eingestellt
+    fn melden_wert(&self, rec: &AdRecord) -> bool {
+        rec.valuation.super_deal || rec.valuation.is_deal && self.settings.einfache_deals_melden
     }
 
     fn notify(&self, rec: &AdRecord) -> bool {
@@ -879,7 +892,11 @@ pub fn telegram_text(rec: &AdRecord, s: &Settings) -> String {
     ];
     for p in &v.parts {
         if let Some(val) = p.value {
-            let mark = if p.origin == crate::valuation::Origin::Estimated { ", geschätzt" } else { "" };
+            let mark = match p.origin {
+                crate::valuation::Origin::Estimated => ", geschätzt",
+                crate::valuation::Origin::NurMoeglich => ", nur im möglichen Wert",
+                _ => "",
+            };
             lines.push(format!("- {}: {:.0} €{mark}", esc(&p.label), val));
         }
     }
