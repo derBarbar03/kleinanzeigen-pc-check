@@ -129,7 +129,7 @@ Downloads, mit Semikolon für Excel.
 
 ## Zusammen mit der App Verkauf
 
-Die App **Verkauf** (eigenes Repo `derBarbar03/Verkauf-App`) liest den Bestand und baut daraus Inserate für eBay und Kleinanzeigen.
+Die App **Verkauf** (eigenes Repo `derBarbar03/Ebay-Kleinanzeigen-Selling`) liest den Bestand und baut daraus Inserate für eBay und Kleinanzeigen.
 Markiert sie ein Teil als inseriert, liest PC-Check den Bestand innerhalb von zwei Sekunden neu ein, auch während es läuft.
 Eigene ungespeicherte Änderungen im Bestand gehen dabei vor.
 
